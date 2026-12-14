@@ -166,6 +166,9 @@ protected:
   /// FaultMap section.
   MCSection *FaultMapSection = nullptr;
 
+  /// Coroutine frame map section.
+  MCSection *CoroFrameMapSection = nullptr;
+
   /// Remarks section.
   MCSection *RemarksSection = nullptr;
 
@@ -358,6 +361,7 @@ public:
 
   MCSection *getStackMapSection() const { return StackMapSection; }
   MCSection *getFaultMapSection() const { return FaultMapSection; }
+  MCSection *getCoroFrameMapSection() const { return CoroFrameMapSection; }
   MCSection *getRemarksSection() const { return RemarksSection; }
 
   MCSection *getCallGraphSection(const MCSection &TextSec) const;

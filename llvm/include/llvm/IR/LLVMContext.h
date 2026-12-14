@@ -108,7 +108,8 @@ public:
     OB_kcfi,                   // "kcfi"
     OB_convergencectrl,        // "convergencectrl"
     OB_deactivation_symbol,    // "deactivation-symbol"
-    OB_LastBundleID = OB_deactivation_symbol
+    OB_coro_suspend_id,        // "coro-suspend-id"
+    OB_LastBundleID = OB_coro_suspend_id
   };
 
   /// getMDKindID - Return a unique non-zero ID for the specified metadata kind.

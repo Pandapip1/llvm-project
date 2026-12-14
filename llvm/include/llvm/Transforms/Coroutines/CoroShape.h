@@ -17,6 +17,7 @@
 #include "llvm/IR/PassManager.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Transforms/Coroutines/CoroInstr.h"
+#include <optional>
 
 namespace llvm {
 
@@ -69,6 +70,30 @@ struct Shape {
   // Values invalidated by replaceSwiftErrorOps()
   SmallVector<CallInst *, 2> SwiftErrorOps;
 
+  /// A frame slot that holds a pointer in one of the address spaces named by
+  /// the "coro-frame-map" attribute.
+  struct FrameMapSlot {
+    uint64_t Offset;
+    unsigned AddrSpace;
+    uint64_t Size;
+  };
+
+  /// The tracked slots live across one suspend point, and the suspend id
+  /// given by its "coro-suspend-id" operand bundle, if any.
+  struct FrameMapSuspend {
+    std::optional<uint32_t> SuspendId;
+    SmallVector<FrameMapSlot, 4> Slots;
+  };
+
+  /// The frame map of a switch-lowered coroutine with the "coro-frame-map"
+  /// attribute: the promise offset, if there is a promise, and the tracked
+  /// slots of each suspend point, indexed by suspend index.
+  struct FrameMapInfo {
+    std::optional<uint64_t> PromiseOffset;
+    SmallVector<FrameMapSuspend, 4> Suspends;
+  };
+  std::optional<FrameMapInfo> FrameMap;
+
   void clear() {
     CoroBegin = nullptr;
     CoroEnds.clear();
@@ -82,6 +107,7 @@ struct Shape {
     SymmetricTransfers.clear();
 
     SwiftErrorOps.clear();
+    FrameMap.reset();
 
     FramePtr = nullptr;
     AllocaSpillBlock = nullptr;

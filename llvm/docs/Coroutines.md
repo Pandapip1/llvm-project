@@ -1654,6 +1654,9 @@ default label.
 If suspend intrinsic is marked as final, it can consider the `true` branch
 unreachable and can perform optimizations that can take advantage of that fact.
 
+A `"coro-suspend-id"` operand bundle gives the suspend point an id that is
+recorded in the coroutine's {ref}`frame map<coro frame maps>`.
+
 (coro.save)=
 
 #### 'llvm.coro.save' Intrinsic
@@ -2115,7 +2118,46 @@ or deallocations that may be guarded by `@llvm.coro.alloc` and `@llvm.coro.free`
 CoroAnnotationElidePass performs the heap elision when possible. Note that for
 recursive or mutually recursive functions this elision is usually not possible.
 
+### "coro-frame-map"
+
+The `"coro-frame-map"` function attribute on a switched-resume coroutine asks
+CoroSplit to describe, for each suspend point, which frame slots hold pointers
+in the listed address spaces. Its value is a comma-separated list of address
+spaces:
+
+```llvm
+define ptr @f(ptr addrspace(1) %p) presplitcoroutine "coro-frame-map"="1" {
+```
+
+See {ref}`Coroutine Frame Maps<coro frame maps>`. The attribute has no effect
+on other lowerings.
+
 ## Metadata
+
+### '`coro.frame.map`' Metadata
+
+CoroSplit attaches `coro.frame.map` metadata to the resume function of a
+switched-resume coroutine that has the `"coro-frame-map"` attribute. It has
+the form:
+
+```text
+define internal fastcc void @f.resume(ptr %frame) !coro.frame.map !0
+
+!0 = !{ptr @f.destroy, i64 <frame size>, i64 <frame alignment>,
+       i64 <index offset>, i64 <index size>, i64 <promise offset>,
+       !1, !2, ...}
+!1 = !{i32 <suspend id>, !3, ...}
+!3 = !{i64 <offset>, i32 <address space>, i64 <size>}
+```
+
+The first six operands are the destroy function, the frame size and alignment,
+the byte offset and store size of the suspend index field, and the byte
+offset of the promise, or `null` if there is none. They are followed by one
+node per suspend index, in index order. Each starts with the suspend point's
+`"coro-suspend-id"`, or `null` if it has none, followed by one node per
+tracked frame slot live across that suspend point: its byte offset from the
+start of the frame, its address space and its size in bytes. The code
+generator emits this metadata as the frame map section.
 
 ### '`coro.outside.frame`' Metadata
 
@@ -2131,6 +2173,98 @@ node must be empty.
 ...
 !0 = !{}
 ```
+
+(coro frame maps)=
+
+## Coroutine Frame Maps
+
+A collector that scans suspended coroutine frames, such as a garbage
+collector or a reference-counting cycle collector, needs to know which frame
+slots hold references. A switched-resume coroutine with the
+`"coro-frame-map"` attribute gets a frame map that answers this per suspend
+point.
+
+### What is recorded
+
+After the frame layout is fixed, CoroSplit records for each suspend index the
+frame slots that hold a pointer in one of the listed address spaces and that
+are live across that suspend point:
+
+- A value spilled to the frame is recorded at a suspend point when one of its
+  uses can be reached from the suspend point without passing through its
+  definition again. A spilled value of struct, array or vector type gives one
+  slot per tracked pointer it contains.
+- An alloca placed in the frame is recorded at every suspend point where it
+  may be alive according to its lifetime markers, or at every suspend point if
+  it has none, with one slot per tracked pointer its allocated type contains.
+  The frontend must keep such an alloca's tracked pointers valid (or null)
+  while it is alive.
+- The promise is not recorded as slots. Its offset is given separately.
+
+Every recorded slot is taken to hold a pointer to the start of an object, or
+null. A frontend that tracks an address space must not keep pointers into the
+middle of an object in it.
+
+Allocas that share a frame slot because their lifetimes do not overlap are
+recorded only at the suspend points where they are alive, so a slot that
+holds a tracked pointer at one suspend point and other data at another is
+recorded only at the first.
+
+### Finding the record of a frame
+
+The switch ABI stores the resume function at offset 0 of the frame and stores
+null there when the coroutine reaches its final suspend point. A collector
+reads that pointer, looks up the frame map record whose resume function
+address matches, reads the suspend index at the index offset (the low
+`ceil(log2(number of suspend points))` bits of `IndexSize` bytes, at least 1)
+and visits the slots of that suspend index. A coroutine that is running has no
+meaningful suspend index.
+
+### Section format
+
+The code generator emits the frame map of each coroutine, a header followed by
+one record, into the frame map section: on ELF `llvm_coroframemaps`, a C
+identifier, so linkers define `__start_` and `__stop_` symbols for it; on
+Mach-O `__LLVM,__coroframemap`; on COFF `.crfmap`. On ELF every resume function
+gets its own section, linked to the function with `SHF_LINK_ORDER`, so a
+linker that discards the function also discards its frame map; on COFF a
+resume function in a COMDAT gets an associative section. The data is in target
+byte order and naturally aligned, and every part is a multiple of 8 bytes
+long, so a linked section is a sequence of blocks:
+
+```text
+Header {
+  uint8  : Version = 1
+  uint8  : Reserved = 0
+  uint16 : Reserved = 0
+  uint32 : NumCoroutines
+}
+CoroRecord[NumCoroutines] {
+  uint64 : ResumeFnAddress
+  uint64 : DestroyFnAddress
+  uint32 : FrameSize
+  uint32 : FrameAlign
+  uint32 : IndexOffset
+  uint8  : IndexSize
+  uint8  : Reserved = 0
+  uint16 : NumSuspends
+  uint32 : PromiseOffset    // UINT32_MAX if there is no promise
+  uint32 : Reserved = 0
+  SuspendRecord[NumSuspends] {
+    uint16 : NumSlots
+    uint16 : Reserved = 0
+    uint32 : SuspendId      // UINT32_MAX if there is no id
+    Slot[NumSlots] {
+      uint32 : Offset
+      uint16 : AddrSpace
+      uint16 : Size
+    }
+  }
+}
+```
+
+Addresses are zero-extended to 64 bits on targets with smaller pointers. The
+final suspend point is included with the slots live there.
 
 ## Areas Requiring Attention
 1. When coro.suspend returns -1, the coroutine is suspended, and it's possible

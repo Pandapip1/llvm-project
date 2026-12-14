@@ -2051,6 +2051,153 @@ void coro::normalizeCoroutine(Function &F, coro::Shape &Shape,
   rewritePHIs(F);
 }
 
+/// Append a slot for every pointer in one of \p AddrSpaces that a value of
+/// type \p Ty stored at frame offset \p Offset contains.
+static void
+collectFrameMapSlots(const DataLayout &DL, Type *Ty, uint64_t Offset,
+                     ArrayRef<unsigned> AddrSpaces,
+                     SmallVectorImpl<coro::Shape::FrameMapSlot> &Slots) {
+  if (auto *PtrTy = dyn_cast<PointerType>(Ty)) {
+    if (is_contained(AddrSpaces, PtrTy->getAddressSpace()))
+      Slots.push_back(
+          {Offset, PtrTy->getAddressSpace(), DL.getPointerTypeSize(PtrTy)});
+    return;
+  }
+  if (auto *STy = dyn_cast<StructType>(Ty)) {
+    const StructLayout *Layout = DL.getStructLayout(STy);
+    for (auto [I, ElemTy] : enumerate(STy->elements()))
+      collectFrameMapSlots(DL, ElemTy,
+                           Offset + Layout->getElementOffset(I).getFixedValue(),
+                           AddrSpaces, Slots);
+    return;
+  }
+  if (auto *ATy = dyn_cast<ArrayType>(Ty)) {
+    uint64_t Stride =
+        DL.getTypeAllocSize(ATy->getElementType()).getFixedValue();
+    for (uint64_t I = 0, E = ATy->getNumElements(); I != E; ++I)
+      collectFrameMapSlots(DL, ATy->getElementType(), Offset + I * Stride,
+                           AddrSpaces, Slots);
+    return;
+  }
+  if (auto *VTy = dyn_cast<FixedVectorType>(Ty)) {
+    uint64_t Stride =
+        DL.getTypeSizeInBits(VTy->getElementType()).getFixedValue() / 8;
+    for (unsigned I = 0, E = VTy->getNumElements(); I != E; ++I)
+      collectFrameMapSlots(DL, VTy->getElementType(), Offset + I * Stride,
+                           AddrSpaces, Slots);
+  }
+}
+
+/// Set the bit of every suspend point that \p Def is live across. A suspend
+/// point is crossed when a use of \p Def is reachable from it without passing
+/// through the definition again.
+static void markSuspendsCrossedBy(
+    Value *Def, const SmallDenseMap<BasicBlock *, unsigned, 8> &SuspendIndex,
+    BitVector &Crossed) {
+  BasicBlock *DefBB = isa<Argument>(Def)
+                          ? &cast<Argument>(Def)->getParent()->getEntryBlock()
+                          : cast<Instruction>(Def)->getParent();
+  SmallVector<BasicBlock *, 16> Worklist;
+  SmallPtrSet<BasicBlock *, 16> Visited;
+  auto Push = [&](BasicBlock *BB) {
+    if (BB != DefBB && Visited.insert(BB).second)
+      Worklist.push_back(BB);
+  };
+  for (Use &U : Def->uses()) {
+    auto *UserInst = cast<Instruction>(U.getUser());
+    if (auto *PN = dyn_cast<PHINode>(UserInst))
+      Push(PN->getIncomingBlock(U));
+    else
+      Push(UserInst->getParent());
+  }
+  while (!Worklist.empty()) {
+    BasicBlock *BB = Worklist.pop_back_val();
+    if (auto It = SuspendIndex.find(BB); It != SuspendIndex.end())
+      Crossed.set(It->second);
+    for (BasicBlock *Pred : predecessors(BB))
+      Push(Pred);
+  }
+}
+
+/// Build the frame map requested by the "coro-frame-map" attribute: for each
+/// suspend index, the frame slots that hold a pointer in a tracked address
+/// space live across that suspend point.
+static void buildFrameMap(Function &F, coro::Shape &Shape,
+                          const FrameDataInfo &FrameData) {
+  Attribute Attr = F.getFnAttribute("coro-frame-map");
+  if (!Attr.isValid() || Shape.ABI != coro::ABI::Switch)
+    return;
+
+  SmallVector<unsigned, 2> AddrSpaces;
+  SmallVector<StringRef, 2> AddrSpaceStrs;
+  Attr.getValueAsString().split(AddrSpaceStrs, ',');
+  for (StringRef Str : AddrSpaceStrs) {
+    unsigned AddrSpace;
+    if (!Str.getAsInteger(10, AddrSpace))
+      AddrSpaces.push_back(AddrSpace);
+  }
+
+  unsigned NumSuspends = Shape.CoroSuspends.size();
+  coro::Shape::FrameMapInfo &Map = Shape.FrameMap.emplace();
+  if (AllocaInst *Promise = Shape.getPromiseAlloca())
+    Map.PromiseOffset = FrameData.getOffset(Promise);
+  Map.Suspends.resize(NumSuspends);
+  SmallDenseMap<BasicBlock *, unsigned, 8> SuspendIndex;
+  for (auto [Index, Suspend] : enumerate(Shape.CoroSuspends)) {
+    SuspendIndex[Suspend->getParent()] = Index;
+    if (auto Bundle =
+            Suspend->getOperandBundle(LLVMContext::OB_coro_suspend_id))
+      Map.Suspends[Index].SuspendId =
+          cast<ConstantInt>(Bundle->Inputs[0])->getZExtValue();
+  }
+
+  const DataLayout &DL = F.getDataLayout();
+  SmallVector<coro::Shape::FrameMapSlot, 4> Slots;
+  for (const auto &Spill : FrameData.Spills) {
+    Value *Def = Spill.first;
+    Type *Ty = Def->getType();
+    if (auto *Arg = dyn_cast<Argument>(Def); Arg && Arg->hasByValAttr())
+      Ty = Arg->getParamByValType();
+    Slots.clear();
+    collectFrameMapSlots(DL, Ty, FrameData.getOffset(Def), AddrSpaces, Slots);
+    if (Slots.empty())
+      continue;
+    BitVector Crossed(NumSuspends);
+    markSuspendsCrossedBy(Def, SuspendIndex, Crossed);
+    for (unsigned Index : Crossed.set_bits())
+      append_range(Map.Suspends[Index].Slots, Slots);
+  }
+
+  SmallVector<AllocaInst *, 4> TrackedAllocas;
+  SmallVector<SmallVector<coro::Shape::FrameMapSlot, 4>, 4> AllocaSlots;
+  for (const coro::AllocaInfo &A : FrameData.Allocas) {
+    if (A.Alloca == Shape.getPromiseAlloca())
+      continue;
+    Slots.clear();
+    collectFrameMapSlots(DL, A.Alloca->getAllocatedType(),
+                         FrameData.getOffset(A.Alloca), AddrSpaces, Slots);
+    if (Slots.empty())
+      continue;
+    TrackedAllocas.push_back(A.Alloca);
+    AllocaSlots.push_back(Slots);
+  }
+  if (!TrackedAllocas.empty()) {
+    StackLifetime Lifetimes(F, TrackedAllocas,
+                            StackLifetime::LivenessType::May);
+    Lifetimes.run();
+    for (auto [AI, AISlots] : zip_equal(TrackedAllocas, AllocaSlots))
+      for (auto [Index, Suspend] : enumerate(Shape.CoroSuspends))
+        if (Lifetimes.isReachable(Suspend) &&
+            Lifetimes.isAliveAfter(AI, Suspend))
+          append_range(Map.Suspends[Index].Slots, AISlots);
+  }
+
+  for (coro::Shape::FrameMapSuspend &Suspend : Map.Suspends)
+    llvm::sort(Suspend.Slots, [](const auto &A, const auto &B) {
+      return A.Offset < B.Offset;
+    });
+}
+
 void coro::BaseABI::buildCoroutineFrame(bool OptimizeFrame) {
   SuspendCrossingInfo Checker(F, Shape);
   doRematerializations(F, Checker, IsMaterializable);
@@ -2083,6 +2230,7 @@ void coro::BaseABI::buildCoroutineFrame(bool OptimizeFrame) {
   // Build frame layout
   FrameDataInfo FrameData(Spills, Allocas);
   buildFrameLayout(F, DT, Shape, FrameData, OptimizeFrame);
+  buildFrameMap(F, Shape, FrameData);
   Shape.FramePtr = Shape.CoroBegin;
   // For now, this works for C++ programs only.
   buildFrameDebugInfo(F, Shape, FrameData);

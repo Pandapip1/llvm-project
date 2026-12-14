@@ -319,6 +319,10 @@ void MCObjectFileInfo::initMachOMCObjectFileInfo(const Triple &T) {
   FaultMapSection = Ctx->getMachOSection("__LLVM_FAULTMAPS", "__llvm_faultmaps",
                                          0, SectionKind::getMetadata());
 
+  CoroFrameMapSection =
+      Ctx->getMachOSection("__LLVM", "__coroframemap",
+                           MachO::S_ATTR_NO_DEAD_STRIP, SectionKind::getData());
+
   RemarksSection = Ctx->getMachOSection(
       "__LLVM", "__remarks", MachO::S_ATTR_DEBUG, SectionKind::getMetadata());
 
@@ -557,6 +561,10 @@ void MCObjectFileInfo::initELFMCObjectFileInfo(const Triple &T, bool Large) {
 
   FaultMapSection =
       Ctx->getELFSection(".llvm_faultmaps", ELF::SHT_PROGBITS, ELF::SHF_ALLOC);
+
+  // A C identifier, so that linkers define __start_ and __stop_ symbols for it.
+  CoroFrameMapSection = Ctx->getELFSection(
+      "llvm_coroframemaps", ELF::SHT_PROGBITS, ELF::SHF_ALLOC | ELF::SHF_WRITE);
 
   EHFrameSection =
       Ctx->getELFSection(".eh_frame", EHSectionType, EHSectionFlags);
@@ -957,6 +965,10 @@ void MCObjectFileInfo::initCOFFMCObjectFileInfo(const Triple &T) {
   StackMapSection = Ctx->getCOFFSection(".llvm_stackmaps",
                                         COFF::IMAGE_SCN_CNT_INITIALIZED_DATA |
                                             COFF::IMAGE_SCN_MEM_READ);
+
+  CoroFrameMapSection =
+      Ctx->getCOFFSection(".crfmap", COFF::IMAGE_SCN_CNT_INITIALIZED_DATA |
+                                         COFF::IMAGE_SCN_MEM_READ);
 
   // Set IMAGE_SCN_MEM_DISCARDABLE so that lld will not truncate section name.
   PseudoProbeSection = Ctx->getCOFFSection(

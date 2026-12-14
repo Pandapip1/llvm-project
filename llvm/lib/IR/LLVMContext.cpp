@@ -58,6 +58,8 @@ static StringRef knownBundleName(unsigned BundleTagID) {
     return "convergencectrl";
   case LLVMContext::OB_deactivation_symbol:
     return "deactivation-symbol";
+  case LLVMContext::OB_coro_suspend_id:
+    return "coro-suspend-id";
   default:
     llvm_unreachable("unknown bundle id");
   }

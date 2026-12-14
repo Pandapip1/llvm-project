@@ -486,6 +486,7 @@ private:
   void verifyFunctionAttrs(FunctionType *FT, AttributeList Attrs,
                            const Value *V, bool IsIntrinsic, bool IsInlineAsm);
   void verifyFunctionMetadata(ArrayRef<std::pair<unsigned, MDNode *>> MDs);
+  void verifyCoroFrameMap(const Function &F, const MDNode &MD);
   void verifyUnknownProfileMetadata(MDNode *MD);
   void visitConstantExprsRecursively(const Constant *EntryC);
   void visitConstantExpr(const ConstantExpr *CE);
@@ -2909,6 +2910,18 @@ void Verifier::verifyFunctionAttrs(FunctionType *FT, AttributeList Attrs,
   for (StringLiteral Attr : NVVMAttr::AbiPreserveAttrs)
     checkUnsignedBaseTenFuncAttr(Attrs, Attr, V);
 
+  if (Attribute A = Attrs.getFnAttr("coro-frame-map"); A.isValid()) {
+    SmallVector<StringRef, 2> AddrSpaces;
+    A.getValueAsString().split(AddrSpaces, ',');
+    for (StringRef AS : AddrSpaces) {
+      unsigned AddrSpace;
+      if (AS.getAsInteger(10, AddrSpace))
+        CheckFailed("\"coro-frame-map\" must be a comma-separated list of "
+                    "address spaces",
+                    V);
+    }
+  }
+
   if (auto A = Attrs.getFnAttr("sign-return-address"); A.isValid()) {
     StringRef S = A.getValueAsString();
     if (S != "none" && S != "all" && S != "non-leaf")
@@ -3132,6 +3145,44 @@ void Verifier::verifyFunctionMetadata(
           break;
         Product *= Dim;
       }
+    }
+  }
+}
+
+void Verifier::verifyCoroFrameMap(const Function &F, const MDNode &MD) {
+  auto IsConstInt = [](const MDOperand &Op, unsigned Bits) {
+    auto *CI = mdconst::dyn_extract_or_null<ConstantInt>(Op);
+    return CI && CI->getType()->isIntegerTy(Bits);
+  };
+  Check(MD.getNumOperands() >= 6,
+        "!coro.frame.map must have at least six operands", &F, &MD);
+  Check(!MD.getOperand(0) ||
+            isa_and_nonnull<Function>(
+                mdconst::dyn_extract_or_null<Constant>(MD.getOperand(0))),
+        "!coro.frame.map destroy function must be a function or null", &F, &MD);
+  for (unsigned I = 1; I != 5; ++I)
+    Check(IsConstInt(MD.getOperand(I), 64),
+          "!coro.frame.map frame layout operands must be i64 constants", &F,
+          &MD);
+  Check(!MD.getOperand(5) || IsConstInt(MD.getOperand(5), 64),
+        "!coro.frame.map promise offset must be an i64 constant or null", &F,
+        &MD);
+  for (const MDOperand &SuspendOp : drop_begin(MD.operands(), 6)) {
+    const auto *Suspend = dyn_cast_or_null<MDTuple>(SuspendOp.get());
+    Check(Suspend && Suspend->getNumOperands() >= 1,
+          "!coro.frame.map suspend points must be non-empty tuples", &F, &MD);
+    Check(!Suspend->getOperand(0) || IsConstInt(Suspend->getOperand(0), 32),
+          "!coro.frame.map suspend id must be an i32 constant or null", &F,
+          Suspend);
+    for (const MDOperand &SlotOp : drop_begin(Suspend->operands())) {
+      const auto *Slot = dyn_cast_or_null<MDTuple>(SlotOp.get());
+      Check(Slot && Slot->getNumOperands() == 3 &&
+                IsConstInt(Slot->getOperand(0), 64) &&
+                IsConstInt(Slot->getOperand(1), 32) &&
+                IsConstInt(Slot->getOperand(2), 64),
+            "!coro.frame.map slots must be {i64 offset, i32 address space, "
+            "i64 size} tuples",
+            &F, Suspend);
     }
   }
 }
@@ -3720,6 +3771,9 @@ void Verifier::visitFunction(const Function &F) {
         ++NumFLMDAttachments;
         Check(NumFLMDAttachments == 1,
               "function must have a single !flmd attachment", &F, I.second);
+        break;
+      case LLVMContext::MD_coro_frame_map:
+        verifyCoroFrameMap(F, *I.second);
         break;
       }
 
@@ -4521,7 +4575,7 @@ void Verifier::visitCallBase(CallBase &Call) {
        FoundGCTransitionBundle = false, FoundCFGuardTargetBundle = false,
        FoundPreallocatedBundle = false, FoundGCLiveBundle = false,
        FoundPtrauthBundle = false, FoundKCFIBundle = false,
-       FoundAttachedCallBundle = false;
+       FoundAttachedCallBundle = false, FoundCoroSuspendIdBundle = false;
   for (unsigned i = 0, e = Call.getNumOperandBundles(); i < e; ++i) {
     OperandBundleUse BU = Call.getOperandBundleAt(i);
     for (const Value *Input : BU.Inputs)
@@ -4587,6 +4641,21 @@ void Verifier::visitCallBase(CallBase &Call) {
             "Multiple \"clang.arc.attachedcall\" operand bundles", Call);
       FoundAttachedCallBundle = true;
       verifyAttachedCallBundle(Call, BU);
+    } else if (Tag == LLVMContext::OB_coro_suspend_id) {
+      Check(!FoundCoroSuspendIdBundle,
+            "Multiple coro-suspend-id operand bundles", Call);
+      FoundCoroSuspendIdBundle = true;
+      Check(Call.getIntrinsicID() == Intrinsic::coro_suspend,
+            "coro-suspend-id operand bundle is only allowed on "
+            "llvm.coro.suspend",
+            Call);
+      Check(BU.Inputs.size() == 1,
+            "Expected exactly one coro-suspend-id bundle operand", Call);
+      auto *Id = dyn_cast<ConstantInt>(BU.Inputs[0]);
+      Check(Id && Id->getType()->isIntegerTy(32) && !Id->isMinusOne(),
+            "coro-suspend-id bundle operand must be an i32 constant other "
+            "than -1",
+            Call);
     }
   }
 

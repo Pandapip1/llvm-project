@@ -521,6 +521,10 @@ public:
 
   void emitRemarksSection(remarks::RemarkStreamer &RS);
 
+  /// Emits the frame map of the current function, if it is the resume
+  /// function of a coroutine with one.
+  void emitCoroFrameMap();
+
   /// Emits a label as reference for PC sections.
   void emitPCSectionsLabel(const MachineFunction &MF, const MDNode &MD);
 
