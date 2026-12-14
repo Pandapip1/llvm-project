@@ -1436,6 +1436,9 @@ struct SwitchCoroutineSplitter {
     // Store addresses resume/destroy/cleanup functions in the coroutine frame.
     updateCoroFrame(Shape, ResumeClone, DestroyClone, CleanupClone);
 
+    if (Shape.FrameMap)
+      setFrameMap(Shape, *ResumeClone, *DestroyClone);
+
     assert(Clones.empty());
     Clones.push_back(ResumeClone);
     Clones.push_back(DestroyClone);
@@ -1670,6 +1673,38 @@ private:
                          Shape.SwitchLowering.DestroyOffset),
         "destroy.addr");
     Builder.CreateStore(DestroyOrCleanupFn, DestroyAddr);
+  }
+
+  // Attach the frame map to the resume function, which identifies the
+  // coroutine of a suspended frame because the switch ABI stores it at offset
+  // 0 of the frame.
+  static void setFrameMap(const coro::Shape &Shape, Function &ResumeFn,
+                          Function &DestroyFn) {
+    LLVMContext &C = ResumeFn.getContext();
+    const DataLayout &DL = ResumeFn.getDataLayout();
+    auto ConstMD = [&](unsigned Bits, uint64_t V) -> Metadata * {
+      return ConstantAsMetadata::get(
+          ConstantInt::get(IntegerType::get(C, Bits), V));
+    };
+    const coro::Shape::FrameMapInfo &Map = *Shape.FrameMap;
+
+    SmallVector<Metadata *, 8> Ops = {
+        ValueAsMetadata::get(&DestroyFn),
+        ConstMD(64, Shape.FrameSize),
+        ConstMD(64, Shape.FrameAlign.value()),
+        ConstMD(64, Shape.SwitchLowering.IndexOffset),
+        ConstMD(64, DL.getTypeStoreSize(Shape.getIndexType()).getFixedValue()),
+        Map.PromiseOffset ? ConstMD(64, *Map.PromiseOffset) : nullptr};
+    for (const coro::Shape::FrameMapSuspend &Suspend : Map.Suspends) {
+      SmallVector<Metadata *, 4> SuspendOps = {
+          Suspend.SuspendId ? ConstMD(32, *Suspend.SuspendId) : nullptr};
+      for (const coro::Shape::FrameMapSlot &Slot : Suspend.Slots)
+        SuspendOps.push_back(MDTuple::get(C, {ConstMD(64, Slot.Offset),
+                                              ConstMD(32, Slot.AddrSpace),
+                                              ConstMD(64, Slot.Size)}));
+      Ops.push_back(MDTuple::get(C, SuspendOps));
+    }
+    ResumeFn.setMetadata(LLVMContext::MD_coro_frame_map, MDTuple::get(C, Ops));
   }
 
   // Create a global constant array containing pointers to functions provided

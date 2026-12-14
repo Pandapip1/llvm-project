@@ -2523,6 +2523,8 @@ void AsmPrinter::emitFunctionBody() {
 
   emitPatchableFunctionEntries();
 
+  emitCoroFrameMap();
+
   if (isVerbose())
     OutStreamer->getCommentOS() << "-- End function\n";
 
@@ -2769,6 +2771,105 @@ void AsmPrinter::emitGlobalIFunc(Module &M, const GlobalIFunc &GI) {
   OutStreamer->emitLabel(StubHelper);
   emitVisibility(StubHelper, GI.getVisibility());
   emitMachOIFuncStubHelperBody(M, GI, LazyPointer);
+}
+
+void AsmPrinter::emitCoroFrameMap() {
+  const Function &F = MF->getFunction();
+  const MDNode *Map = F.getMetadata(LLVMContext::MD_coro_frame_map);
+  if (!Map)
+    return;
+
+  MCSection *Section = getObjFileLowering().getCoroFrameMapSection();
+  if (!Section) {
+    OutContext.reportError(
+        SMLoc(), "coroutine frame maps are not supported for this target");
+    return;
+  }
+  if (TM.getTargetTriple().isOSBinFormatELF()) {
+    auto *ELFSection = static_cast<MCSectionELF *>(Section);
+    unsigned Flags = ELFSection->getFlags();
+    const MCSymbolELF *LinkedToSym = nullptr;
+    StringRef GroupName;
+    // GNU as < 2.35 did not support section flag 'o'. GNU ld < 2.36 did not
+    // support mixed SHF_LINK_ORDER and non-SHF_LINK_ORDER sections.
+    if (MAI.useIntegratedAssembler() || MAI.binutilsIsAtLeast(2, 36)) {
+      Flags |= ELF::SHF_LINK_ORDER;
+      if (F.hasComdat()) {
+        Flags |= ELF::SHF_GROUP;
+        GroupName = F.getComdat()->getName();
+      }
+      LinkedToSym = static_cast<const MCSymbolELF *>(CurrentFnSym);
+    }
+    Section = OutContext.getELFSection(
+        ELFSection->getName(), ELFSection->getType(), Flags, 0, GroupName,
+        F.hasComdat(), MCSection::NonUniqueID, LinkedToSym);
+  } else if (TM.getTargetTriple().isOSBinFormatCOFF() && F.hasComdat()) {
+    Section = OutContext.getAssociativeCOFFSection(
+        static_cast<MCSectionCOFF *>(Section), CurrentFnSym);
+  }
+
+  auto GetInt = [](const MDOperand &Op) {
+    return mdconst::extract<ConstantInt>(Op)->getZExtValue();
+  };
+  auto EmitInt = [&](uint64_t Value, unsigned Size, StringRef Field) {
+    if (!isUIntN(Size * 8, Value))
+      OutContext.reportError(SMLoc(), Twine("coroutine frame map of '") +
+                                          F.getName() + "': " + Field +
+                                          " does not fit in " +
+                                          Twine(Size * 8) + " bits");
+    OutStreamer->emitIntValue(Value, Size);
+  };
+  const DataLayout &DL = F.getDataLayout();
+  unsigned PtrSize = DL.getPointerSize();
+  auto EmitAddress = [&](const MCSymbol *Sym) {
+    if (!Sym) {
+      OutStreamer->emitIntValue(0, 8);
+      return;
+    }
+    if (!DL.isLittleEndian())
+      OutStreamer->emitZeros(8 - PtrSize);
+    OutStreamer->emitSymbolValue(Sym, PtrSize);
+    if (DL.isLittleEndian())
+      OutStreamer->emitZeros(8 - PtrSize);
+  };
+  const auto *Destroy =
+      mdconst::dyn_extract_or_null<Function>(Map->getOperand(0));
+  unsigned NumSuspends = Map->getNumOperands() - 6;
+
+  OutStreamer->pushSection();
+  OutStreamer->switchSection(Section);
+  emitAlignment(Align(8));
+  OutStreamer->emitInt8(1);
+  OutStreamer->emitInt8(0);
+  OutStreamer->emitInt16(0);
+  OutStreamer->emitInt32(1);
+
+  EmitAddress(CurrentFnSym);
+  EmitAddress(Destroy ? getSymbol(Destroy) : nullptr);
+  EmitInt(GetInt(Map->getOperand(1)), 4, "frame size");
+  EmitInt(GetInt(Map->getOperand(2)), 4, "frame alignment");
+  EmitInt(GetInt(Map->getOperand(3)), 4, "index offset");
+  EmitInt(GetInt(Map->getOperand(4)), 1, "index size");
+  OutStreamer->emitInt8(0);
+  EmitInt(NumSuspends, 2, "number of suspend points");
+  const MDOperand &Promise = Map->getOperand(5);
+  EmitInt(Promise ? GetInt(Promise) : UINT32_MAX, 4, "promise offset");
+  OutStreamer->emitInt32(0);
+
+  for (const MDOperand &SuspendOp : drop_begin(Map->operands(), 6)) {
+    const auto *Suspend = cast<MDTuple>(SuspendOp);
+    EmitInt(Suspend->getNumOperands() - 1, 2, "number of slots");
+    OutStreamer->emitInt16(0);
+    const MDOperand &Id = Suspend->getOperand(0);
+    OutStreamer->emitInt32(Id ? GetInt(Id) : UINT32_MAX);
+    for (const MDOperand &SlotOp : drop_begin(Suspend->operands())) {
+      const auto *Slot = cast<MDTuple>(SlotOp);
+      EmitInt(GetInt(Slot->getOperand(0)), 4, "slot offset");
+      EmitInt(GetInt(Slot->getOperand(1)), 2, "slot address space");
+      EmitInt(GetInt(Slot->getOperand(2)), 2, "slot size");
+    }
+  }
+  OutStreamer->popSection();
 }
 
 void AsmPrinter::emitRemarksSection(remarks::RemarkStreamer &RS) {

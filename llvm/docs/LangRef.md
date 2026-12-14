@@ -3406,6 +3406,23 @@ value of its first argument instead of calling the specified function
 or intrinsic. This is achieved with `PATCHINST` relocations on the
 target instructions (see the AArch64 psABI for details).
 
+(coro_suspend_id)=
+
+#### Coroutine Suspend Id Operand Bundles
+
+A `"coro-suspend-id"` operand bundle is only valid on a call to the
+`llvm.coro.suspend` intrinsic. It must contain exactly one `i32` constant
+other than -1, which the frontend chooses to identify the suspend point. The
+id is recorded in the coroutine's frame map; see
+{ref}`Coroutine Frame Maps<coro frame maps>`. For example:
+
+```llvm
+%s = call i8 @llvm.coro.suspend(token %save, i1 false) ["coro-suspend-id"(i32 7)]
+```
+
+A suspend point that a transformation duplicates keeps its id, so one id may
+name several suspend points.
+
 (moduleasm)=
 
 ### Module-Level Inline Assembly
