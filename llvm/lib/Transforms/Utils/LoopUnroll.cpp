@@ -15,6 +15,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "LoopMeasurement.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/MapVector.h"
@@ -877,15 +878,7 @@ llvm::UnrollLoop(Loop *L, UnrollLoopOptions ULO, LoopInfo *LI,
   SmallVector<BasicBlock *, 4> ExitBlocks;
   L->getExitBlocks(ExitBlocks);
   std::vector<BasicBlock *> OriginalLoopBlocks = L->getBlocks();
-  SmallSetVector<Metadata *, 4> MeasurementOrdinals;
-  if (MDNode *LoopID = L->getLoopID()) {
-    for (const MDOperand &Op : LoopID->operands()) {
-      auto *Option = dyn_cast_if_present<MDTuple>(Op.get());
-      if (Option && Option->getNumOperands() == 3 &&
-          Option->getOperand(0).equalsStr("llvm.loop.measurement"))
-        MeasurementOrdinals.insert(Option->getOperand(2));
-    }
-  }
+  LoopMeasurement Measurement(*L);
 
   const unsigned MaxTripCount = SE->getSmallConstantMaxTripCount(L);
   const bool MaxOrZero = SE->isBackedgeTakenCountMaxOrZero(L);
@@ -1149,15 +1142,6 @@ llvm::UnrollLoop(Loop *L, UnrollLoopOptions ULO, LoopInfo *LI,
   // frequencies, and if we do, well the layout will be adjusted later.
   auto BlockInsertPt = std::next(LatchBlock->getIterator());
   SmallVector<Instruction *> PartialReductions;
-  auto SpecializeMeasurements = [&](ArrayRef<BasicBlock *> Blocks,
-                                    unsigned Index) {
-    if (MeasurementOrdinals.empty() || (!CompletelyUnroll && ULO.Count == 1))
-      return;
-    for (BasicBlock *BB : Blocks)
-      for (Instruction &I : *BB)
-        I.unrollMeasurement(MeasurementOrdinals.getArrayRef(), ULO.Count, Index,
-                            CompletelyUnroll);
-  };
   for (unsigned It = 1; It != ULO.Count; ++It) {
     SmallVector<BasicBlock *, 8> NewBlocks;
     SmallDenseMap<const Loop *, Loop *, 4> NewLoops;
@@ -1284,9 +1268,8 @@ llvm::UnrollLoop(Loop *L, UnrollLoopOptions ULO, LoopInfo *LI,
     // Remap all instructions in the most recent iteration.
     // Key Instructions: Nothing to do - we've already remapped the atoms.
     remapInstructionsInBlocks(NewBlocks, LastValueMap);
-    Instruction::cloneMeasurementLoops(NewBlocks,
-                                       MeasurementOrdinals.getArrayRef());
-    SpecializeMeasurements(NewBlocks, It);
+    Measurement.cloneNestedLoops(NewBlocks);
+    Measurement.specialize(NewBlocks, ULO.Count, It, CompletelyUnroll);
     for (BasicBlock *NewBlock : NewBlocks)
       for (Instruction &I : *NewBlock)
         if (auto *II = dyn_cast<AssumeInst>(&I))
@@ -1302,7 +1285,7 @@ llvm::UnrollLoop(Loop *L, UnrollLoopOptions ULO, LoopInfo *LI,
     }
   }
 
-  SpecializeMeasurements(OriginalLoopBlocks, 0);
+  Measurement.specialize(OriginalLoopBlocks, ULO.Count, 0, CompletelyUnroll);
 
   // Loop over the PHI nodes in the original block, setting incoming values.
   for (PHINode *PN : OrigPHINode) {

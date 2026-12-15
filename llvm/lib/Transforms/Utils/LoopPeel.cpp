@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/Transforms/Utils/LoopPeel.h"
+#include "LoopMeasurement.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/SmallVector.h"
@@ -1314,6 +1315,7 @@ void llvm::peelLoop(Loop *L, unsigned PeelCount, bool PeelLast, LoopInfo *LI,
   SmallVector<MDNode *, 6> LoopLocalNoAliasDeclScopes;
   identifyNoAliasScopesToClone(L->getBlocks(), LoopLocalNoAliasDeclScopes);
 
+  LoopMeasurement Measurement(*L);
   // For each peeled-off iteration, make a copy of the loop.
   ValueToValueMapTy VMap;
   for (unsigned Iter = 0; Iter < PeelCount; ++Iter) {
@@ -1327,6 +1329,9 @@ void llvm::peelLoop(Loop *L, unsigned PeelCount, bool PeelLast, LoopInfo *LI,
     // Remap to use values from the current iteration instead of the
     // previous one.
     remapInstructionsInBlocks(NewBlocks, VMap);
+    Measurement.cloneNestedLoops(NewBlocks);
+    if (!PeelLast)
+      Measurement.specialize(NewBlocks, 1, Iter, true);
 
     if (Iter == 0) {
       if (PeelLast) {
@@ -1366,6 +1371,9 @@ void llvm::peelLoop(Loop *L, unsigned PeelCount, bool PeelLast, LoopInfo *LI,
     F->splice(InsertTop->getIterator(), F, NewBlocks[0]->getIterator(),
               F->end());
   }
+
+  if (!PeelLast)
+    Measurement.specialize(L->getBlocks(), 1, PeelCount, false);
 
   if (PeelLast) {
     // Now adjust users of the original exit values by replacing them with the
