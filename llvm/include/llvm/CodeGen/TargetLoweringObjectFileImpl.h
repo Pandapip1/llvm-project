@@ -136,6 +136,9 @@ public:
   TargetLoweringObjectFileMachO();
   ~TargetLoweringObjectFileMachO() override = default;
 
+  void emitBBAddrMapAddress(MCStreamer &Streamer, const MCSymbol *Symbol,
+                            unsigned Size) const override;
+
   void Initialize(MCContext &Ctx, const TargetMachine &TM) override;
 
   MCSection *getStaticDtorSection(unsigned Priority,

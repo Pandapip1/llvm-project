@@ -23,6 +23,9 @@ namespace llvm {
 class Triple;
 
 namespace MachO {
+inline constexpr char BBAddrMapSegment[] = "__LLVM_BB_MAP";
+inline constexpr char BBAddrMapSection[] = "__llvm_bb_addr";
+
 // Enums from <mach-o/loader.h>
 enum : uint32_t {
   // Constants for the "magic" field in llvm::MachO::mach_header and

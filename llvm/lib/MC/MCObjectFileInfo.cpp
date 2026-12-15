@@ -1316,6 +1316,10 @@ MCObjectFileInfo::getBBAddrMapSection(const MCSection &TextSec) const {
     }
     return Ctx->getCOFFSection(Name, Characteristics, COMDATSymName, Selection,
                                COFFSec.getUniqueID());
+  } else if (Ctx->getObjectFileType() == MCContext::IsMachO) {
+    return Ctx->getMachOSection(MachO::BBAddrMapSegment, MachO::BBAddrMapSection,
+                                MachO::S_ATTR_LIVE_SUPPORT,
+                                SectionKind::getMetadata());
   }
 
   return nullptr;

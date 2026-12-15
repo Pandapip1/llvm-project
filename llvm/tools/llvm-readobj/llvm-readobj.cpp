@@ -527,6 +527,8 @@ static void dumpObject(ObjectFile &Obj, ScopedPrinter &Writer,
                                  opts::CodeViewEnableGHash);
   }
   if (Obj.isMachO()) {
+    if (opts::BBAddrMap)
+      Dumper->printBBAddrMaps(opts::PrettyPGOAnalysisMap);
     if (opts::MachODataInCode)
       Dumper->printMachODataInCode();
     if (opts::MachOIndirectSymbols)
