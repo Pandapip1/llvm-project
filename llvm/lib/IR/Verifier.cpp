@@ -149,6 +149,8 @@ namespace {
 class Verifier : public InstVisitor<Verifier>, VerifierSupport {
   friend class InstVisitor<Verifier>;
   DominatorTree DT;
+  DenseMap<const Metadata *, SmallVector<const BasicBlock *, 2>>
+      MeasurementHeaders;
 
   /// When verifying a basic block, keep track of all of the
   /// instructions we have seen so far.
@@ -5678,6 +5680,59 @@ static bool isMeasurementContext(const Metadata *MD, bool AllowEmpty) {
   return true;
 }
 
+static bool isMeasurementOrdinal(const Metadata *MD) {
+  auto *Root = dyn_cast_if_present<MDTuple>(MD);
+  if (!Root)
+    return false;
+  SmallVector<std::pair<const MDTuple *, bool>, 8> Work{{Root, false}};
+  SmallPtrSet<const MDTuple *, 8> Pending, Done;
+  while (!Work.empty()) {
+    auto [Expr, Exit] = Work.pop_back_val();
+    if (Exit) {
+      Pending.erase(Expr);
+      Done.insert(Expr);
+      continue;
+    }
+    if (Done.contains(Expr))
+      continue;
+    if (!Pending.insert(Expr).second || Expr->getNumOperands() == 0)
+      return false;
+    auto *ID = mdconst::dyn_extract_or_null<ConstantInt>(Expr->getOperand(0));
+    if (!ID || ID->getBitWidth() != 8)
+      return false;
+    Work.emplace_back(Expr, true);
+    switch (static_cast<measurement::Op>(ID->getZExtValue())) {
+    case measurement::Op::Ordinal:
+      if (!measurement::isOrdinal(Expr))
+        return false;
+      break;
+    case measurement::Op::Natural: {
+      if (Expr->getNumOperands() != 2)
+        return false;
+      auto *Value =
+          mdconst::dyn_extract_or_null<ConstantInt>(Expr->getOperand(1));
+      if (!Value || Value->getBitWidth() != 32)
+        return false;
+      break;
+    }
+    case measurement::Op::Add:
+    case measurement::Op::Multiply:
+      if (Expr->getNumOperands() != 3)
+        return false;
+      for (auto &Child : Expr->operands().drop_front()) {
+        auto *Node = dyn_cast_if_present<MDTuple>(Child.get());
+        if (!Node)
+          return false;
+        Work.emplace_back(Node, false);
+      }
+      break;
+    default:
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool isMeasurementIterationSet(const Metadata *MD) {
   const auto *Set = dyn_cast_if_present<MDTuple>(MD);
   if (!Set || Set->getNumOperands() == 0)
@@ -5689,8 +5744,9 @@ static bool isMeasurementIterationSet(const Metadata *MD) {
       return false;
     for (const MDOperand &Coord : Point->operands()) {
       const auto *Axis = dyn_cast_if_present<MDTuple>(Coord.get());
-      if (!Axis || Axis->getNumOperands() != 1 ||
-          !isMeasurementID(Axis->getOperand(0)))
+      if (!Axis || Axis->getNumOperands() != 2 ||
+          !isMeasurementID(Axis->getOperand(0)) ||
+          !isMeasurementOrdinal(Axis->getOperand(1)))
         return false;
     }
     if (!Seen.insert(measurement::canonicalTuple(Point)).second)
@@ -5957,6 +6013,37 @@ void Verifier::visitInstruction(Instruction &I) {
 
   if (MDNode *MMRA = I.getMetadata(LLVMContext::MD_mmra))
     visitMMRAMetadata(I, MMRA);
+
+  if (MDNode *Loop = I.getMetadata(LLVMContext::MD_loop)) {
+    for (const MDOperand &Operand : Loop->operands()) {
+      auto *Option = dyn_cast_if_present<MDTuple>(Operand.get());
+      if (!Option || !Option->getNumOperands() ||
+          !Option->getOperand(0).equalsStr("llvm.loop.measurement"))
+        continue;
+      Check(Option->getNumOperands() == 3 &&
+                isMeasurementID(Option->getOperand(1)) &&
+                isa_and_nonnull<MDTuple>(Option->getOperand(2)) &&
+                measurement::isOrdinal(cast<MDTuple>(Option->getOperand(2))),
+            "expected measurement loop region ID", Option, &I);
+      Check(I.isTerminator(), "expected measurement loop terminator", &I);
+      SmallVector<const BasicBlock *, 2> Headers;
+      for (const BasicBlock *Succ : successors(I.getParent()))
+        if (DT.dominates(Succ, I.getParent()))
+          Headers.push_back(Succ);
+      if (Headers.empty())
+        continue;
+      auto [It, Inserted] =
+          MeasurementHeaders.try_emplace(Option->getOperand(2), Headers);
+      if (!Inserted) {
+        llvm::erase_if(It->second, [&](const BasicBlock *Header) {
+          return !is_contained(Headers, Header);
+        });
+        Check(!It->second.empty(),
+              "measurement ordinal is bound to separate physical loops",
+              Option, &I);
+      }
+    }
+  }
 
   if (MDNode *MD = I.getMetadata(LLVMContext::MD_measurement)) {
     if (llvm::Error Err = verifyMeasurementMetadata(*MD)) {

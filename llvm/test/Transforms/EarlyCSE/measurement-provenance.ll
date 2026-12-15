@@ -71,7 +71,7 @@ define i32 @overlap(ptr %p) {
 !11 = !{i128 17, i128 29}
 !12 = !{!13}
 !13 = !{!14}
-!14 = !{i128 13}
+!14 = !{i128 13, !33}
 !15 = !{!30}
 !16 = !{!31, !32}
 !17 = !{!18}
@@ -82,14 +82,16 @@ define i32 @overlap(ptr %p) {
 !22 = distinct !{}
 !23 = !{!24, !26}
 !24 = distinct !{!25}
-!25 = distinct !{i128 13}
+!25 = distinct !{i128 13, !33}
 !26 = !{!14, !29}
 !27 = distinct !{!28}
 !28 = distinct !{i128 17, i128 29}
-!29 = !{i128 47}
+!29 = !{i128 47, !34}
 !30 = !{!10, !9}
 !31 = !{!17, !9}
 !32 = !{!27, !12}
+!33 = distinct !{i8 0}
+!34 = distinct !{i8 0}
 
 ; CHECK: ![[BOTH]] = !{![[A:[0-9]+]], ![[B:[0-9]+]], ![[C:[0-9]+]]}
 ; CHECK: ![[A]] = !{i128 17, i128 11, ![[EMPTY:[0-9]+]], ![[DIRECT:[0-9]+]]}
@@ -101,7 +103,8 @@ define i32 @overlap(ptr %p) {
 ; CHECK: ![[C]] = !{i128 31, i128 13, ![[EMPTY]], ![[ITER:[0-9]+]]}
 ; CHECK: ![[ITER]] = !{![[POINT:[0-9]+]]}
 ; CHECK: ![[POINT]] = !{![[AXIS:[0-9]+]]}
-; CHECK: ![[AXIS]] = !{i128 13}
+; CHECK: ![[AXIS]] = !{i128 13, ![[ORD:[0-9]+]]}
+; CHECK: ![[ORD]] = distinct !{i8 0}
 ; CHECK: ![[RIGHT]] = !{![[B]], ![[C]]}
 ; CHECK: ![[SHARED]] = !{![[REC:[0-9]+]]}
 ; CHECK: ![[REC]] = !{i128 37, i128 11, ![[EMPTY]], ![[DIRECT]]}
@@ -115,4 +118,5 @@ define i32 @overlap(ptr %p) {
 ; CHECK: ![[MERGED]] = !{i128 31, i128 13, ![[EMPTY]], ![[POINTS:[0-9]+]]}
 ; CHECK: ![[POINTS]] = !{![[POINT]], ![[NESTED:[0-9]+]]}
 ; CHECK: ![[NESTED]] = !{![[AXIS]], ![[INNER:[0-9]+]]}
-; CHECK: ![[INNER]] = !{i128 47}
+; CHECK: ![[INNER]] = !{i128 47, ![[ORD2:[0-9]+]]}
+; CHECK: ![[ORD2]] = distinct !{i8 0}

@@ -1778,6 +1778,98 @@ void Instruction::mergeMeasurement(const Instruction &Other) {
         Other.getMetadata(LLVMContext::MD_measurement_callsite), nullptr);
 }
 
+void Instruction::cloneMeasurementLoops(ArrayRef<BasicBlock *> Blocks,
+                                        ArrayRef<Metadata *> Shared) {
+  DenseMap<MDTuple *, MDTuple *> Ordinals;
+  DenseMap<MDNode *, MDNode *> Loops;
+  for (BasicBlock *BB : Blocks) {
+    Instruction *Term = BB->getTerminator();
+    if (!Term)
+      continue;
+    MDNode *Loop = Term->getMetadata(LLVMContext::MD_loop);
+    if (!Loop)
+      continue;
+    if (auto *New = Loops.lookup(Loop)) {
+      Term->setMetadata(LLVMContext::MD_loop, New);
+      continue;
+    }
+    SmallVector<Metadata *, 4> Fields;
+    for (unsigned I = 1; I < Loop->getNumOperands(); ++I) {
+      auto *Option = dyn_cast_if_present<MDTuple>(Loop->getOperand(I));
+      if (!Option || Option->getNumOperands() != 3 ||
+          !Option->getOperand(0).equalsStr("llvm.loop.measurement"))
+        continue;
+      auto *Ordinal = cast<MDTuple>(Option->getOperand(2));
+      if (is_contained(Shared, Ordinal))
+        continue;
+      auto *&Fresh = Ordinals[Ordinal];
+      if (!Fresh)
+        Fresh = MDTuple::getDistinct(Ordinal->getContext(),
+                                     {Ordinal->getOperand(0)});
+      if (Fields.empty())
+        append_range(Fields, Loop->operands());
+      Fields[I] = MDTuple::get(Loop->getContext(), {Option->getOperand(0),
+                                                   Option->getOperand(1), Fresh});
+    }
+    if (Fields.empty())
+      continue;
+    Fields[0] = nullptr;
+    auto *New = MDTuple::getDistinct(Loop->getContext(), Fields);
+    New->replaceOperandWith(0, New);
+    Loops[Loop] = New;
+    Term->setMetadata(LLVMContext::MD_loop, New);
+  }
+  if (Ordinals.empty())
+    return;
+  auto Remap = [&](MDTuple *T) {
+    auto *Mapped = Ordinals.lookup(T);
+    return Mapped ? Mapped : T;
+  };
+  for (BasicBlock *BB : Blocks)
+    for (Instruction &I : *BB)
+      for (unsigned Kind :
+           {LLVMContext::MD_measurement, LLVMContext::MD_measurement_callsite})
+        if (auto *MD = I.getMetadata(Kind))
+          I.setMetadata(Kind, measurement::mapTuples(cast<MDTuple>(MD), Remap));
+}
+
+void Instruction::unrollMeasurement(ArrayRef<Metadata *> Ordinals,
+                                    unsigned Factor, unsigned Index,
+                                    bool Complete) {
+  using namespace measurement;
+  if (!hasMetadata(LLVMContext::MD_measurement) &&
+      !hasMetadata(LLVMContext::MD_measurement_callsite))
+    return;
+  LLVMContext &C = getContext();
+  auto Rewrite = [&](MDTuple *T) {
+    if (!is_contained(Ordinals, T))
+      return T;
+    auto *Offset = natural(C, Index);
+    if (Complete)
+      return Offset;
+    auto *Base = expression(C, Op::Multiply, {T, natural(C, Factor)});
+    return expression(C, Op::Add, {Base, Offset});
+  };
+  for (unsigned Kind :
+       {LLVMContext::MD_measurement, LLVMContext::MD_measurement_callsite}) {
+    MDNode *List = getMetadata(Kind);
+    if (!List)
+      continue;
+    SmallVector<Metadata *, 4> Records;
+    for (Metadata *Value : List->operands()) {
+      auto *Record = cast<MDTuple>(Value);
+      auto *Set = cast<MDTuple>(Record->operands().back());
+      SmallSetVector<Metadata *, 4> Points;
+      for (Metadata *Point : Set->operands())
+        Points.insert(mapTuples(cast<MDTuple>(Point), Rewrite));
+      SmallVector<Metadata *, 4> Fields(Record->operands().drop_back());
+      Fields.push_back(MDTuple::get(C, Points.getArrayRef()));
+      Records.push_back(MDTuple::get(C, Fields));
+    }
+    setMetadata(Kind, MDTuple::get(C, Records));
+  }
+}
+
 void Instruction::dropUnknownNonDebugMetadata(ArrayRef<unsigned> KnownIDs) {
   if (!hasMetadataOtherThanDebugLoc())
     return; // Nothing to remove!

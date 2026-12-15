@@ -49,12 +49,15 @@ define i32 @outside(i32 %x) {
 !22 = !{!17, !23}
 !23 = !{!24, !26}
 !24 = !{!25}
-!25 = !{i128 12}
+!25 = !{i128 12, !31}
 !26 = !{!25, !27}
-!27 = !{i128 13}
+!27 = !{i128 13, !32}
 !28 = !{!29}
 !29 = !{!30}
-!30 = !{i128 14}
+!30 = !{i128 14, !33}
+!31 = distinct !{i8 0}
+!32 = distinct !{i8 0}
+!33 = distinct !{i8 0}
 
 ; CHECK: ![[ALL]] = !{![[FIRST:[0-9]+]], ![[SECOND:[0-9]+]], ![[OUTER:[0-9]+]]}
 ; CHECK: ![[FIRST]] = !{i128 1, i128 2, ![[LEFT:[0-9]+]], ![[SET:[0-9]+]]}
@@ -63,7 +66,8 @@ define i32 @outside(i32 %x) {
 ; CHECK: ![[INNER]] = !{i128 3, i128 4}
 ; CHECK: ![[SET]] = !{![[LOCALPOINT:[0-9]+]]}
 ; CHECK: ![[LOCALPOINT]] = !{![[LOCALAXIS:[0-9]+]]}
-; CHECK: ![[LOCALAXIS]] = !{i128 14}
+; CHECK: ![[LOCALAXIS]] = !{i128 14, ![[LOCALAXISORD:[0-9]+]]}
+; CHECK: ![[LOCALAXISORD]] = distinct !{i8 0}
 ; CHECK: ![[SECOND]] = !{i128 1, i128 2, ![[RIGHT:[0-9]+]], ![[SET]]}
 ; CHECK: ![[RIGHT]] = !{![[SITE2:[0-9]+]], ![[INNER]]}
 ; CHECK: ![[SITE2]] = !{i128 6, i128 9}
@@ -83,9 +87,11 @@ define i32 @outside(i32 %x) {
 ; CHECK: ![[SITE3]] = !{i128 10, i128 11}
 ; CHECK: ![[LOOPS]] = !{![[PT1:[0-9]+]], ![[PT2:[0-9]+]]}
 ; CHECK: ![[PT1]] = !{![[OUTERAXIS:[0-9]+]], ![[LOCALAXIS]]}
-; CHECK: ![[OUTERAXIS]] = !{i128 12}
+; CHECK: ![[OUTERAXIS]] = !{i128 12, ![[OUTERAXISORD:[0-9]+]]}
+; CHECK: ![[OUTERAXISORD]] = distinct !{i8 0}
 ; CHECK: ![[PT2]] = !{![[OUTERAXIS]], ![[INNERAXIS:[0-9]+]], ![[LOCALAXIS]]}
-; CHECK: ![[INNERAXIS]] = !{i128 13}
+; CHECK: ![[INNERAXIS]] = !{i128 13, ![[INNERAXISORD:[0-9]+]]}
+; CHECK: ![[INNERAXISORD]] = distinct !{i8 0}
 ; CHECK: ![[NESTED]] = !{![[S3:[0-9]+]]}
 ; CHECK: ![[S3]] = !{![[CALL3:[0-9]+]], ![[LOOPS]]}
 ; CHECK: ![[CALL3]] = !{![[SITE3]], ![[LEAF]]}

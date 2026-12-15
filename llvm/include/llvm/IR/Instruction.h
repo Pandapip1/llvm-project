@@ -36,6 +36,7 @@ class DataLayout;
 class DbgMarker;
 class FastMathFlags;
 class MDNode;
+class Metadata;
 class Module;
 struct AAMDNodes;
 class DbgMarker;
@@ -495,6 +496,10 @@ public:
   LLVM_ABI void setMetadata(StringRef Kind, MDNode *Node);
   LLVM_ABI void mergeMeasurement(const Instruction &Other);
   LLVM_ABI void inlineMeasurement(const CallBase &Caller);
+  LLVM_ABI static void cloneMeasurementLoops(
+      ArrayRef<BasicBlock *> Blocks, ArrayRef<Metadata *> Shared = {});
+  LLVM_ABI void unrollMeasurement(ArrayRef<Metadata *> Ordinals, unsigned Factor,
+                                  unsigned Index, bool Complete);
 
   /// Copy metadata from \p SrcInst to this instruction. \p WL, if not empty,
   /// specifies the list of meta data that needs to be copied. If \p WL is

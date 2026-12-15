@@ -37,7 +37,8 @@ define void @invalid(ptr %p) {
 }
 
 !0 = !{}
-!1 = !{i128 17}
+!1 = !{i128 17, !49}
+!49 = distinct !{i8 0}
 !2 = distinct !{!2}
 !3 = !{!4, !4}
 !4 = !{i128 37, i128 31, !0, !5}
@@ -75,3 +76,52 @@ define void @invalid(ptr %p) {
 !34 = !{!18, !0}
 
 declare void @callee()
+
+define void @bad_loop_id() {
+entry:
+  br label %loop
+loop:
+; CHECK: expected measurement loop region ID
+  br label %loop, !llvm.loop !35
+}
+
+!35 = distinct !{!35, !36}
+!36 = !{!"llvm.loop.measurement", i64 12, !49}
+
+define void @bad_ordinal(ptr %p) {
+; CHECK: invalid measurement iteration set
+  store i8 13, ptr %p, !llvm.measurement !37
+; CHECK: invalid measurement iteration set
+  store i8 14, ptr %p, !llvm.measurement !43
+  ret void
+}
+
+!37 = !{!38}
+!38 = !{i128 1, i128 2, !0, !39}
+!39 = !{!40}
+!40 = !{!41}
+!41 = !{i128 9, !42}
+!42 = distinct !{i8 2, !42, !42}
+!43 = !{!44}
+!44 = !{i128 1, i128 2, !0, !45}
+!45 = !{!46}
+!46 = !{!47}
+!47 = !{i128 9, !48}
+!48 = !{i8 1, i64 4}
+
+define void @shared_ordinal(i1 %again) {
+entry:
+  br label %first
+first:
+  br i1 %again, label %first, label %second, !llvm.loop !50
+second:
+; CHECK: measurement ordinal is bound to separate physical loops
+  br i1 %again, label %second, label %exit, !llvm.loop !51
+exit:
+  ret void
+}
+
+!50 = distinct !{!50, !52}
+!51 = distinct !{!51, !52}
+!52 = !{!"llvm.loop.measurement", i128 1, !53}
+!53 = distinct !{i8 0}
