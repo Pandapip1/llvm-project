@@ -1,0 +1,18 @@
+# RUN: llc -mtriple=x86_64 -run-pass=none -o - %s | FileCheck %s
+
+--- |
+  define void @extra(ptr %target) {
+    call void %target() [ "kcfi"(i32 12345678) ], !mmra !0
+    ret void
+  }
+  !0 = !{!"scope", !"local"}
+...
+---
+name: extra
+body: |
+  bb.0:
+    liveins: $rdi
+    ; CHECK: CALL64r {{.*}}, mmra !0, cfi-type 12345678
+    CALL64r $rdi, csr_64, implicit $rsp, implicit $ssp, implicit-def $rsp, implicit-def $ssp, mmra !0, cfi-type 12345678
+    RET64
+...
