@@ -31,6 +31,7 @@
 namespace llvm {
 
 class BasicBlock;
+class CallBase;
 class DataLayout;
 class DbgMarker;
 class FastMathFlags;
@@ -493,6 +494,7 @@ public:
   LLVM_ABI void setMetadata(unsigned KindID, MDNode *Node);
   LLVM_ABI void setMetadata(StringRef Kind, MDNode *Node);
   LLVM_ABI void mergeMeasurement(const Instruction &Other);
+  LLVM_ABI void inlineMeasurement(const CallBase &Caller);
 
   /// Copy metadata from \p SrcInst to this instruction. \p WL, if not empty,
   /// specifies the list of meta data that needs to be copied. If \p WL is

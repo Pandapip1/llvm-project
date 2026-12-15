@@ -1706,36 +1706,76 @@ void Instruction::eraseMetadataIf(function_ref<bool(unsigned, MDNode *)> Pred) {
   Value::eraseMetadataIf(Pred);
 }
 
-void Instruction::mergeMeasurement(const Instruction &Other) {
-  MDNode *Incoming = Other.getMetadata(LLVMContext::MD_measurement);
-  MDNode *Current = getMetadata(LLVMContext::MD_measurement);
-  if (Incoming && Incoming != Current) {
-    SmallMapVector<MDTuple *, SmallSetVector<Metadata *, 4>, 4> Origins;
-    for (MDNode *List : {Current, Incoming}) {
-      if (!List)
-        continue;
-      for (Metadata *Op : List->operands()) {
-        auto *Record = cast<MDTuple>(Op);
-        auto &Points = Origins[measurement::origin(Record)];
-        auto *Set = cast<MDTuple>(Record->getOperand(3));
-        for (Metadata *Point : Set->operands())
-          Points.insert(measurement::canonicalTuple(cast<MDTuple>(Point)));
-      }
-    }
-    SmallVector<Metadata *, 4> Records;
-    for (const auto &[Origin, Points] : Origins)
-      Records.push_back(MDTuple::get(
-          getContext(), {Origin->getOperand(0), Origin->getOperand(1),
-                         Origin->getOperand(2),
-                         MDTuple::get(getContext(), Points.getArrayRef())}));
-    setMetadata(LLVMContext::MD_measurement,
-                MDTuple::get(getContext(), Records));
-  }
+static MDTuple *appendMeasurementContext(const MDTuple *Outer,
+                                         const MDTuple *Inner) {
+  SmallVector<Metadata *, 4> Frames(Outer->operands());
+  append_range(Frames, Inner->operands());
+  return measurement::canonicalTuple(MDTuple::get(Outer->getContext(), Frames));
+}
 
+static void mergeMeasurementRecords(Instruction &I, MDNode *Incoming,
+                                    MDNode *CallSites) {
+  MDNode *Current = I.getMetadata(LLVMContext::MD_measurement);
+  if ((!Incoming || Current == Incoming) && (!CallSites || !Current))
+    return;
+  SmallMapVector<MDTuple *, SmallSetVector<Metadata *, 4>, 4> Origins;
+  auto Add = [&](MDNode *Records, const MDTuple *Site) {
+    if (!Records)
+      return;
+    for (Metadata *Op : Records->operands()) {
+      auto *Record = cast<MDTuple>(Op);
+      auto *Origin = measurement::origin(Record);
+      if (Site) {
+        auto *Context = cast<MDTuple>(Origin->getOperand(2));
+        Origin = MDTuple::get(I.getContext(),
+                              {Origin->getOperand(0), Origin->getOperand(1),
+                               appendMeasurementContext(Site, Context)});
+      }
+      auto &Points = Origins[Origin];
+      auto *Set = cast<MDTuple>(Record->getOperand(3));
+      for (Metadata *Point : Set->operands())
+        Points.insert(measurement::canonicalTuple(cast<MDTuple>(Point)));
+    }
+  };
+  if (CallSites)
+    for (Metadata *Site : CallSites->operands())
+      Add(Current, cast<MDTuple>(Site));
+  else
+    Add(Current, nullptr);
+  Add(Incoming, nullptr);
+  SmallVector<Metadata *, 4> Records;
+  for (const auto &[Origin, Points] : Origins)
+    Records.push_back(MDTuple::get(
+        I.getContext(), {Origin->getOperand(0), Origin->getOperand(1),
+                         Origin->getOperand(2),
+                         MDTuple::get(I.getContext(), Points.getArrayRef())}));
+  I.setMetadata(LLVMContext::MD_measurement,
+                MDTuple::get(I.getContext(), Records));
+}
+
+void Instruction::inlineMeasurement(const CallBase &Caller) {
+  MDNode *Outer = Caller.getMetadata(LLVMContext::MD_measurement_callsite);
+  mergeMeasurementRecords(*this, Caller.getMetadata(LLVMContext::MD_measurement),
+                          Outer);
+  MDNode *Inner = getMetadata(LLVMContext::MD_measurement_callsite);
+  if (!Outer || !Inner)
+    return;
+  SmallSetVector<Metadata *, 4> Sites;
+  for (Metadata *Prefix : Outer->operands())
+    for (Metadata *Suffix : Inner->operands())
+      Sites.insert(appendMeasurementContext(cast<MDTuple>(Prefix),
+                                            cast<MDTuple>(Suffix)));
+  setMetadata(LLVMContext::MD_measurement_callsite,
+              MDTuple::get(getContext(), Sites.getArrayRef()));
+}
+
+void Instruction::mergeMeasurement(const Instruction &Other) {
+  mergeMeasurementRecords(*this, Other.getMetadata(LLVMContext::MD_measurement),
+                          nullptr);
   if (!isa<CallBase>(this))
     return;
-  Incoming = Other.getMetadata(LLVMContext::MD_measurement_callsite);
-  Current = getMetadata(LLVMContext::MD_measurement_callsite);
+  MDNode *Incoming = Other.getMetadata(LLVMContext::MD_measurement_callsite);
+  MDNode *Current = getMetadata(LLVMContext::MD_measurement_callsite);
   if (!Incoming || Incoming == Current)
     return;
   SmallSetVector<Metadata *, 4> Sites;

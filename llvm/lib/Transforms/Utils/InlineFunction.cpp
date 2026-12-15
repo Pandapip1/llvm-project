@@ -2954,6 +2954,11 @@ void llvm::InlineFunctionImpl(CallBase &CB, InlineFunctionInfo &IFI,
 
     // Propagate metadata on the callsite if necessary.
     PropagateCallSiteMetadata(CB, FirstNewBlock, Caller->end());
+    if (CB.hasMetadata(LLVMContext::MD_measurement) ||
+        CB.hasMetadata(LLVMContext::MD_measurement_callsite))
+      for (BasicBlock &BB : make_range(FirstNewBlock, Caller->end()))
+        for (Instruction &I : BB)
+          I.inlineMeasurement(CB);
 
     // Propagate an allocation wrapper's !alloc_token if necessary.
     propagateAllocTokenMetadata(CalledFunc, CB, VMap, InlinedFunctionInfo);
