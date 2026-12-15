@@ -5961,10 +5961,12 @@ void Verifier::visitInstruction(Instruction &I) {
           "expected measurement call sites on a call", MD, &I);
     SmallPtrSet<const Metadata *, 4> Seen;
     for (const MDOperand &Op : MD->operands()) {
-      Check(isMeasurementContext(Op.get(), false),
+      const auto *Site = dyn_cast_if_present<MDTuple>(Op.get());
+      Check(Site && Site->getNumOperands() == 2 &&
+                isMeasurementContext(Site->getOperand(0), false) &&
+                isMeasurementIterationSet(Site->getOperand(1)),
             "invalid measurement call site", MD, &I);
-      const auto *Site = cast<MDTuple>(Op.get());
-      Check(Seen.insert(measurement::canonicalTuple(Site)).second,
+      Check(Seen.insert(measurement::origin(Site)).second,
             "duplicate measurement call site", MD, &I);
     }
   }

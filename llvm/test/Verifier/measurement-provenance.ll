@@ -31,6 +31,8 @@ define void @invalid(ptr %p) {
   store i8 12, ptr %p, !llvm.measurement !25
 ; CHECK: duplicate measurement call site
   call void @callee(), !llvm.measurement.callsite !28
+; CHECK: invalid measurement call site
+  call void @callee(), !llvm.measurement.callsite !33
   ret void
 }
 
@@ -51,7 +53,7 @@ define void @invalid(ptr %p) {
 !14 = !{!15}
 !15 = !{i128 1, i128 31, !0, !16}
 !16 = !{!5}
-!17 = !{!18, !18}
+!17 = !{!31, !31}
 !18 = !{!19}
 !19 = !{i128 41, i128 43}
 
@@ -63,8 +65,13 @@ define void @invalid(ptr %p) {
 !25 = !{!4, !26}
 !26 = distinct !{i128 37, i128 31, !27, !5}
 !27 = distinct !{}
-!28 = !{!18, !29}
+!28 = !{!31, !32}
 !29 = distinct !{!30}
 !30 = distinct !{i128 41, i128 43}
+
+!31 = !{!18, !5}
+!32 = distinct !{!29, !5}
+!33 = !{!34}
+!34 = !{!18, !0}
 
 declare void @callee()

@@ -17,9 +17,9 @@ inline MDTuple *canonicalTuple(const MDTuple *Tuple) {
 }
 
 inline MDTuple *origin(const MDTuple *Record) {
-  return MDTuple::get(Record->getContext(),
-                      {Record->getOperand(0), Record->getOperand(1),
-                       canonicalTuple(cast<MDTuple>(Record->getOperand(2)))});
+  SmallVector<Metadata *, 4> Key(Record->operands().drop_back());
+  Key.back() = canonicalTuple(cast<MDTuple>(Key.back()));
+  return MDTuple::get(Record->getContext(), Key);
 }
 
 }

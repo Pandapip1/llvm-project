@@ -72,8 +72,8 @@ define i32 @overlap(ptr %p) {
 !12 = !{!13}
 !13 = !{!14}
 !14 = !{i128 13}
-!15 = !{!10}
-!16 = !{!17, !27}
+!15 = !{!30}
+!16 = !{!31, !32}
 !17 = !{!18}
 !18 = !{i128 17, i128 41}
 !19 = !{!4}
@@ -87,6 +87,9 @@ define i32 @overlap(ptr %p) {
 !27 = distinct !{!28}
 !28 = distinct !{i128 17, i128 29}
 !29 = !{i128 47}
+!30 = !{!10, !9}
+!31 = !{!17, !9}
+!32 = !{!27, !12}
 
 ; CHECK: ![[BOTH]] = !{![[A:[0-9]+]], ![[B:[0-9]+]], ![[C:[0-9]+]]}
 ; CHECK: ![[A]] = !{i128 17, i128 11, ![[EMPTY:[0-9]+]], ![[DIRECT:[0-9]+]]}
@@ -102,7 +105,10 @@ define i32 @overlap(ptr %p) {
 ; CHECK: ![[RIGHT]] = !{![[B]], ![[C]]}
 ; CHECK: ![[SHARED]] = !{![[REC:[0-9]+]]}
 ; CHECK: ![[REC]] = !{i128 37, i128 11, ![[EMPTY]], ![[DIRECT]]}
-; CHECK: ![[SITES]] = !{![[CTX]], ![[SECOND:[0-9]+]]}
+; CHECK: ![[SITES]] = !{![[S1:[0-9]+]], ![[S2:[0-9]+]]}
+; CHECK: ![[S1]] = !{![[CTX]], ![[BOTHPTS:[0-9]+]]}
+; CHECK: ![[BOTHPTS]] = !{![[EMPTY]], ![[POINT]]}
+; CHECK: ![[S2]] = !{![[SECOND:[0-9]+]], ![[DIRECT]]}
 ; CHECK: ![[SECOND]] = !{![[SECOND_FRAME:[0-9]+]]}
 ; CHECK: ![[SECOND_FRAME]] = !{i128 17, i128 41}
 ; CHECK: ![[UNION]] = !{![[MERGED:[0-9]+]]}
