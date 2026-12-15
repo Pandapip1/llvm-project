@@ -393,14 +393,13 @@ void MachineInstr::cloneMemRefs(MachineFunction &MF, const MachineInstr &MI) {
 
   assert(&MF == MI.getMF() &&
          "Invalid machine functions when cloning memory refrences!");
-  // See if we can just steal the extra info already allocated for the
-  // instruction. We can do this whenever the pre- and post-instruction symbols
-  // are the same (including null).
   if (getPreInstrSymbol() == MI.getPreInstrSymbol() &&
       getPostInstrSymbol() == MI.getPostInstrSymbol() &&
       getHeapAllocMarker() == MI.getHeapAllocMarker() &&
-      getPCSections() == MI.getPCSections() && getMMRAMetadata() &&
-      MI.getMMRAMetadata()) {
+      getPCSections() == MI.getPCSections() &&
+      getMMRAMetadata() == MI.getMMRAMetadata() &&
+      getCFIType() == MI.getCFIType() &&
+      getDeactivationSymbol() == MI.getDeactivationSymbol()) {
     Info = MI.Info;
     return;
   }
