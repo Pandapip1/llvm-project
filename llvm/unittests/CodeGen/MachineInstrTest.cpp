@@ -437,6 +437,43 @@ TEST(MachineInstrExtraInfo, CloneOnlyMemRefs) {
   EXPECT_EQ(Dst->getDeactivationSymbol(), &MF->getFunction());
 }
 
+TEST(MachineInstrExtraInfo, MeasurementMetadata) {
+  LLVMContext Ctx;
+  Module Mod("Module", Ctx);
+  auto MF = createMachineFunction(Ctx, Mod);
+  MCInstrDesc Desc = {};
+  auto *Block = MF->CreateMachineBasicBlock();
+  MF->push_back(Block);
+  auto *Src = MF->CreateMachineInstr(Desc, DebugLoc());
+  auto *Dst = MF->CreateMachineInstr(Desc, DebugLoc());
+  Block->push_back(Src);
+  Block->push_back(Dst);
+  auto *Empty = MDTuple::get(Ctx, {});
+  auto *Points = MDTuple::get(Ctx, {Empty});
+  auto ID = [&](uint64_t V) {
+    return ConstantAsMetadata::get(ConstantInt::get(Type::getInt128Ty(Ctx), V));
+  };
+  auto *Record = MDTuple::get(Ctx, {ID(1), ID(2), Empty, Points});
+  auto *Measurement = MDTuple::get(Ctx, {Record});
+  Dst->setMeasurement(*MF, Measurement);
+  Dst->cloneMemRefs(*MF, *Src);
+  EXPECT_EQ(Dst->getMeasurement(), Measurement);
+  Dst->setHeapAllocMarker(*MF, MDNode::getDistinct(Ctx, {}));
+  Dst->setPCSections(*MF, MDNode::getDistinct(Ctx, {}));
+  Dst->setMMRAMetadata(*MF, MMRAMetadata::getTagMD(Ctx, "foo", "bar"));
+  Dst->setCFIType(*MF, 19);
+  Dst->setDeactivationSymbol(*MF, &MF->getFunction());
+  EXPECT_EQ(Dst->getMeasurement(), Measurement);
+  EXPECT_EQ(Dst->getCFIType(), 19u);
+  EXPECT_EQ(Dst->getDeactivationSymbol(), &MF->getFunction());
+  MachineInstrBuilder(*MF, Src).copyMIMetadata(MIMetadata(*Dst));
+  EXPECT_EQ(Src->getMeasurement(), Measurement);
+  Dst->setMeasurement(*MF, nullptr);
+  EXPECT_EQ(Dst->getMeasurement(), nullptr);
+  EXPECT_EQ(Dst->getCFIType(), 19u);
+  EXPECT_EQ(Dst->getDeactivationSymbol(), &MF->getFunction());
+}
+
 TEST(MachineInstrExtraInfo, RemoveExtraInfo) {
   LLVMContext Ctx;
   Module Mod("Module", Ctx);

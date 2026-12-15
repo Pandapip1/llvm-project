@@ -318,17 +318,19 @@ void MachineInstr::setExtraInfo(MachineFunction &MF,
                                 MCSymbol *PreInstrSymbol,
                                 MCSymbol *PostInstrSymbol,
                                 MDNode *HeapAllocMarker, MDNode *PCSections,
-                                uint32_t CFIType, MDNode *MMRAs, Value *DS) {
+                                uint32_t CFIType, MDNode *MMRAs, Value *DS,
+                                MDNode *Measurement) {
   bool HasPreInstrSymbol = PreInstrSymbol != nullptr;
   bool HasPostInstrSymbol = PostInstrSymbol != nullptr;
   bool HasHeapAllocMarker = HeapAllocMarker != nullptr;
   bool HasPCSections = PCSections != nullptr;
   bool HasCFIType = CFIType != 0;
   bool HasMMRAs = MMRAs != nullptr;
+  bool HasMeasurement = Measurement != nullptr;
   bool HasDS = DS != nullptr;
   int NumPointers = MMOs.size() + HasPreInstrSymbol + HasPostInstrSymbol +
                     HasHeapAllocMarker + HasPCSections + HasCFIType + HasMMRAs +
-                    HasDS;
+                    HasDS + HasMeasurement;
 
   // Drop all extra info if there is none.
   if (NumPointers <= 0) {
@@ -341,10 +343,11 @@ void MachineInstr::setExtraInfo(MachineFunction &MF,
   // 32-bit pointers.
   // FIXME: Maybe we should make the symbols in the extra info mutable?
   else if (NumPointers > 1 || HasMMRAs || HasHeapAllocMarker || HasPCSections ||
-           HasCFIType || HasDS) {
+           HasCFIType || HasDS || HasMeasurement) {
     Info.set<EIIK_OutOfLine>(
         MF.createMIExtraInfo(MMOs, PreInstrSymbol, PostInstrSymbol,
-                             HeapAllocMarker, PCSections, CFIType, MMRAs, DS));
+                             HeapAllocMarker, PCSections, CFIType, MMRAs, DS,
+                             Measurement));
     return;
   }
 
@@ -363,7 +366,7 @@ void MachineInstr::dropMemRefs(MachineFunction &MF) {
 
   setExtraInfo(MF, {}, getPreInstrSymbol(), getPostInstrSymbol(),
                getHeapAllocMarker(), getPCSections(), getCFIType(),
-               getMMRAMetadata(), getDeactivationSymbol());
+               getMMRAMetadata(), getDeactivationSymbol(), getMeasurement());
 }
 
 void MachineInstr::setMemRefs(MachineFunction &MF,
@@ -375,7 +378,7 @@ void MachineInstr::setMemRefs(MachineFunction &MF,
 
   setExtraInfo(MF, MMOs, getPreInstrSymbol(), getPostInstrSymbol(),
                getHeapAllocMarker(), getPCSections(), getCFIType(),
-               getMMRAMetadata(), getDeactivationSymbol());
+               getMMRAMetadata(), getDeactivationSymbol(), getMeasurement());
 }
 
 void MachineInstr::addMemOperand(MachineFunction &MF,
@@ -399,6 +402,7 @@ void MachineInstr::cloneMemRefs(MachineFunction &MF, const MachineInstr &MI) {
       getPCSections() == MI.getPCSections() &&
       getMMRAMetadata() == MI.getMMRAMetadata() &&
       getCFIType() == MI.getCFIType() &&
+      getMeasurement() == MI.getMeasurement() &&
       getDeactivationSymbol() == MI.getDeactivationSymbol()) {
     Info = MI.Info;
     return;
@@ -485,7 +489,7 @@ void MachineInstr::setPreInstrSymbol(MachineFunction &MF, MCSymbol *Symbol) {
 
   setExtraInfo(MF, memoperands(), Symbol, getPostInstrSymbol(),
                getHeapAllocMarker(), getPCSections(), getCFIType(),
-               getMMRAMetadata(), getDeactivationSymbol());
+               getMMRAMetadata(), getDeactivationSymbol(), getMeasurement());
 }
 
 void MachineInstr::setPostInstrSymbol(MachineFunction &MF, MCSymbol *Symbol) {
@@ -501,7 +505,7 @@ void MachineInstr::setPostInstrSymbol(MachineFunction &MF, MCSymbol *Symbol) {
 
   setExtraInfo(MF, memoperands(), getPreInstrSymbol(), Symbol,
                getHeapAllocMarker(), getPCSections(), getCFIType(),
-               getMMRAMetadata(), getDeactivationSymbol());
+               getMMRAMetadata(), getDeactivationSymbol(), getMeasurement());
 }
 
 void MachineInstr::setHeapAllocMarker(MachineFunction &MF, MDNode *Marker) {
@@ -511,7 +515,7 @@ void MachineInstr::setHeapAllocMarker(MachineFunction &MF, MDNode *Marker) {
 
   setExtraInfo(MF, memoperands(), getPreInstrSymbol(), getPostInstrSymbol(),
                Marker, getPCSections(), getCFIType(), getMMRAMetadata(),
-               getDeactivationSymbol());
+               getDeactivationSymbol(), getMeasurement());
 }
 
 void MachineInstr::setPCSections(MachineFunction &MF, MDNode *PCSections) {
@@ -521,7 +525,7 @@ void MachineInstr::setPCSections(MachineFunction &MF, MDNode *PCSections) {
 
   setExtraInfo(MF, memoperands(), getPreInstrSymbol(), getPostInstrSymbol(),
                getHeapAllocMarker(), PCSections, getCFIType(),
-               getMMRAMetadata(), getDeactivationSymbol());
+               getMMRAMetadata(), getDeactivationSymbol(), getMeasurement());
 }
 
 void MachineInstr::setCFIType(MachineFunction &MF, uint32_t Type) {
@@ -531,7 +535,7 @@ void MachineInstr::setCFIType(MachineFunction &MF, uint32_t Type) {
 
   setExtraInfo(MF, memoperands(), getPreInstrSymbol(), getPostInstrSymbol(),
                getHeapAllocMarker(), getPCSections(), Type, getMMRAMetadata(),
-               getDeactivationSymbol());
+               getDeactivationSymbol(), getMeasurement());
 }
 
 void MachineInstr::setMMRAMetadata(MachineFunction &MF, MDNode *MMRAs) {
@@ -541,7 +545,15 @@ void MachineInstr::setMMRAMetadata(MachineFunction &MF, MDNode *MMRAs) {
 
   setExtraInfo(MF, memoperands(), getPreInstrSymbol(), getPostInstrSymbol(),
                getHeapAllocMarker(), getPCSections(), getCFIType(), MMRAs,
-               getDeactivationSymbol());
+               getDeactivationSymbol(), getMeasurement());
+}
+
+void MachineInstr::setMeasurement(MachineFunction &MF, MDNode *Measurement) {
+  if (Measurement == getMeasurement())
+    return;
+  setExtraInfo(MF, memoperands(), getPreInstrSymbol(), getPostInstrSymbol(),
+               getHeapAllocMarker(), getPCSections(), getCFIType(),
+               getMMRAMetadata(), getDeactivationSymbol(), Measurement);
 }
 
 void MachineInstr::setDeactivationSymbol(MachineFunction &MF, Value *DS) {
@@ -551,7 +563,7 @@ void MachineInstr::setDeactivationSymbol(MachineFunction &MF, Value *DS) {
 
   setExtraInfo(MF, memoperands(), getPreInstrSymbol(), getPostInstrSymbol(),
                getHeapAllocMarker(), getPCSections(), getCFIType(),
-               getMMRAMetadata(), DS);
+               getMMRAMetadata(), DS, getMeasurement());
 }
 
 void MachineInstr::cloneInstrSymbols(MachineFunction &MF,
@@ -568,6 +580,7 @@ void MachineInstr::cloneInstrSymbols(MachineFunction &MF,
   setHeapAllocMarker(MF, MI.getHeapAllocMarker());
   setPCSections(MF, MI.getPCSections());
   setMMRAMetadata(MF, MI.getMMRAMetadata());
+  setMeasurement(MF, MI.getMeasurement());
 }
 
 uint32_t MachineInstr::mergeFlagsWith(const MachineInstr &Other) const {
@@ -2055,6 +2068,13 @@ void MachineInstr::print(raw_ostream &OS, ModuleSlotTracker &MST,
     }
     OS << " mmra ";
     MMRA->printAsOperand(OS, MST);
+  }
+  if (MDNode *Measurement = getMeasurement()) {
+    if (!FirstOp)
+      OS << ',';
+    OS << " measurement ";
+    Measurement->printAsOperand(OS, MST);
+    FirstOp = false;
   }
   if (uint32_t CFIType = getCFIType()) {
     if (!FirstOp)

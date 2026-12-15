@@ -181,11 +181,13 @@ private:
                              MCSymbol *PostInstrSymbol = nullptr,
                              MDNode *HeapAllocMarker = nullptr,
                              MDNode *PCSections = nullptr, uint32_t CFIType = 0,
-                             MDNode *MMRAs = nullptr, Value *DS = nullptr) {
+                             MDNode *MMRAs = nullptr, Value *DS = nullptr,
+                             MDNode *Measurement = nullptr) {
       bool HasPreInstrSymbol = PreInstrSymbol != nullptr;
       bool HasPostInstrSymbol = PostInstrSymbol != nullptr;
       bool HasHeapAllocMarker = HeapAllocMarker != nullptr;
       bool HasMMRAs = MMRAs != nullptr;
+      bool HasMeasurement = Measurement != nullptr;
       bool HasCFIType = CFIType != 0;
       bool HasPCSections = PCSections != nullptr;
       bool HasDS = DS != nullptr;
@@ -193,11 +195,12 @@ private:
           totalSizeToAlloc<MachineMemOperand *, MCSymbol *, MDNode *, uint32_t,
                            Value *>(
               MMOs.size(), HasPreInstrSymbol + HasPostInstrSymbol,
-              HasHeapAllocMarker + HasPCSections + HasMMRAs, HasCFIType, HasDS),
+              HasHeapAllocMarker + HasPCSections + HasMMRAs + HasMeasurement,
+              HasCFIType, HasDS),
           alignof(ExtraInfo)))
           ExtraInfo(MMOs.size(), HasPreInstrSymbol, HasPostInstrSymbol,
                     HasHeapAllocMarker, HasPCSections, HasCFIType, HasMMRAs,
-                    HasDS);
+                    HasDS, HasMeasurement);
 
       // Copy the actual data into the trailing objects.
       llvm::copy(MMOs, Result->getTrailingObjects<MachineMemOperand *>());
@@ -217,6 +220,8 @@ private:
         Result->getTrailingObjects<uint32_t>()[0] = CFIType;
       if (HasMMRAs)
         Result->getTrailingObjects<MDNode *>()[MDNodeIdx++] = MMRAs;
+      if (HasMeasurement)
+        Result->getTrailingObjects<MDNode *>()[MDNodeIdx++] = Measurement;
       if (HasDS)
         Result->getTrailingObjects<Value *>()[0] = DS;
 
@@ -257,6 +262,13 @@ private:
                       : nullptr;
     }
 
+    MDNode *getMeasurement() const {
+      return HasMeasurement
+                 ? getTrailingObjects<MDNode *>()[HasHeapAllocMarker +
+                                                  HasPCSections + HasMMRAs]
+                 : nullptr;
+    }
+
     Value *getDeactivationSymbol() const {
       return HasDS ? getTrailingObjects<Value *>()[0] : 0;
     }
@@ -277,6 +289,7 @@ private:
     const bool HasCFIType;
     const bool HasMMRAs;
     const bool HasDS;
+    const bool HasMeasurement;
 
     // Implement the `TrailingObjects` internal API.
     size_t numTrailingObjects(OverloadToken<MachineMemOperand *>) const {
@@ -286,7 +299,7 @@ private:
       return HasPreInstrSymbol + HasPostInstrSymbol;
     }
     size_t numTrailingObjects(OverloadToken<MDNode *>) const {
-      return HasHeapAllocMarker + HasPCSections + HasMMRAs;
+      return HasHeapAllocMarker + HasPCSections + HasMMRAs + HasMeasurement;
     }
     size_t numTrailingObjects(OverloadToken<uint32_t>) const {
       return HasCFIType;
@@ -297,11 +310,12 @@ private:
     // the `create` routine above.
     ExtraInfo(int NumMMOs, bool HasPreInstrSymbol, bool HasPostInstrSymbol,
               bool HasHeapAllocMarker, bool HasPCSections, bool HasCFIType,
-              bool HasMMRAs, bool HasDS)
+              bool HasMMRAs, bool HasDS, bool HasMeasurement)
         : NumMMOs(NumMMOs), HasPreInstrSymbol(HasPreInstrSymbol),
           HasPostInstrSymbol(HasPostInstrSymbol),
           HasHeapAllocMarker(HasHeapAllocMarker), HasPCSections(HasPCSections),
-          HasCFIType(HasCFIType), HasMMRAs(HasMMRAs), HasDS(HasDS) {}
+          HasCFIType(HasCFIType), HasMMRAs(HasMMRAs), HasDS(HasDS),
+          HasMeasurement(HasMeasurement) {}
   };
 
   /// Enumeration of the kinds of inline extra info available. It is important
@@ -880,6 +894,13 @@ public:
       return nullptr;
     if (ExtraInfo *EI = Info.get<EIIK_OutOfLine>())
       return EI->getMMRAMetadata();
+    return nullptr;
+  }
+
+  MDNode *getMeasurement() const {
+    if (Info)
+      if (ExtraInfo *EI = Info.get<EIIK_OutOfLine>())
+        return EI->getMeasurement();
     return nullptr;
   }
 
@@ -1993,6 +2014,7 @@ public:
   // addresses into.
   LLVM_ABI void setPCSections(MachineFunction &MF, MDNode *MD);
 
+  LLVM_ABI void setMeasurement(MachineFunction &MF, MDNode *Measurement);
   LLVM_ABI void setMMRAMetadata(MachineFunction &MF, MDNode *MMRAs);
 
   /// Set the CFI type for the instruction.
@@ -2119,7 +2141,8 @@ private:
   void setExtraInfo(MachineFunction &MF, ArrayRef<MachineMemOperand *> MMOs,
                     MCSymbol *PreInstrSymbol, MCSymbol *PostInstrSymbol,
                     MDNode *HeapAllocMarker, MDNode *PCSections,
-                    uint32_t CFIType, MDNode *MMRAs, Value *DS);
+                    uint32_t CFIType, MDNode *MMRAs, Value *DS,
+                    MDNode *Measurement);
 };
 
 /// Special DenseMapInfo traits to compare MachineInstr* by *value* of the

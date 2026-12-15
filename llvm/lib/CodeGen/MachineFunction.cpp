@@ -660,10 +660,11 @@ MachineFunction::getMachineMemOperand(const MachineMemOperand *MMO,
 MachineInstr::ExtraInfo *MachineFunction::createMIExtraInfo(
     ArrayRef<MachineMemOperand *> MMOs, MCSymbol *PreInstrSymbol,
     MCSymbol *PostInstrSymbol, MDNode *HeapAllocMarker, MDNode *PCSections,
-    uint32_t CFIType, MDNode *MMRAs, Value *DS) {
+    uint32_t CFIType, MDNode *MMRAs, Value *DS, MDNode *Measurement) {
   return MachineInstr::ExtraInfo::create(Allocator, MMOs, PreInstrSymbol,
                                          PostInstrSymbol, HeapAllocMarker,
-                                         PCSections, CFIType, MMRAs, DS);
+                                         PCSections, CFIType, MMRAs, DS,
+                                         Measurement);
 }
 
 const char *MachineFunction::createExternalSymbolName(StringRef Name) {
