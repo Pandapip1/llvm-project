@@ -93,6 +93,18 @@ TEST_F(CostTest, Operators) {
   EXPECT_EQ(Min * MinusTwo, Max);
 }
 
+TEST_F(CostTest, ExactValue) {
+  const auto Scale = InstructionCost::getDenominator();
+  const auto Quarter = InstructionCost(1) / 4;
+  EXPECT_EQ(Quarter.getValue(), 0);
+  EXPECT_EQ(Quarter.getNumerator() * 4, Scale);
+  EXPECT_EQ((InstructionCost(-3) / 4).getNumerator() * 4, -3 * Scale);
+  EXPECT_EQ(InstructionCost::getMax().getNumerator(),
+            std::numeric_limits<InstructionCost::CostType>::max());
+  EXPECT_EQ(InstructionCost::getMin().getNumerator(),
+            std::numeric_limits<InstructionCost::CostType>::min());
+}
+
 TEST_F(CostTest, StreamOperator) {
   auto ToString = [](InstructionCost C) {
     std::string Printed;

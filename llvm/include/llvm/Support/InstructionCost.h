@@ -98,6 +98,13 @@ public:
     return Value / CostGranularity;
   }
 
+  CostType getNumerator() const {
+    assert(isValid());
+    return Value;
+  }
+
+  static constexpr CostType getDenominator() { return CostGranularity; }
+
   /// For all of the arithmetic operators provided here any invalid state is
   /// perpetuated and cannot be removed. Once a cost becomes invalid it stays
   /// invalid, and it also inherits any invalid state from the RHS.
