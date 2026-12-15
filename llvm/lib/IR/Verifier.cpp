@@ -5701,12 +5701,12 @@ static bool isMeasurementOrdinal(const Metadata *MD) {
     if (!ID || ID->getBitWidth() != 8)
       return false;
     Work.emplace_back(Expr, true);
-    switch (static_cast<measurement::Op>(ID->getZExtValue())) {
-    case measurement::Op::Ordinal:
+    switch (ID->getZExtValue()) {
+    case static_cast<uint8_t>(measurement::Op::Ordinal):
       if (!measurement::isOrdinal(Expr))
         return false;
       break;
-    case measurement::Op::Natural: {
+    case static_cast<uint8_t>(measurement::Op::Natural): {
       if (Expr->getNumOperands() != 2)
         return false;
       auto *Value =
@@ -5715,8 +5715,8 @@ static bool isMeasurementOrdinal(const Metadata *MD) {
         return false;
       break;
     }
-    case measurement::Op::Add:
-    case measurement::Op::Multiply:
+    case static_cast<uint8_t>(measurement::Op::Add):
+    case static_cast<uint8_t>(measurement::Op::Multiply):
       if (Expr->getNumOperands() != 3)
         return false;
       for (auto &Child : Expr->operands().drop_front()) {

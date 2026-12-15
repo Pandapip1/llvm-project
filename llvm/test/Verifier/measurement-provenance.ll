@@ -93,6 +93,8 @@ define void @bad_ordinal(ptr %p) {
   store i8 13, ptr %p, !llvm.measurement !37
 ; CHECK: invalid measurement iteration set
   store i8 14, ptr %p, !llvm.measurement !43
+; CHECK: invalid measurement iteration set
+  store i8 15, ptr %p, !llvm.measurement !54
   ret void
 }
 
@@ -125,3 +127,10 @@ exit:
 !51 = distinct !{!51, !52}
 !52 = !{!"llvm.loop.measurement", i128 1, !53}
 !53 = distinct !{i8 0}
+
+!54 = !{!55}
+!55 = !{i128 1, i128 2, !0, !56}
+!56 = !{!57}
+!57 = !{!58}
+!58 = !{i128 9, !59}
+!59 = !{i8 255}
