@@ -48,6 +48,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/IR/Verifier.h"
+#include "Measurement.h"
 #include "VerifierInternal.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
@@ -5658,6 +5659,46 @@ void Verifier::visitMemCacheHintMetadata(Instruction &I, MDNode *MD) {
   }
 }
 
+static bool isMeasurementID(const Metadata *MD) {
+  const auto *ID = mdconst::dyn_extract_or_null<ConstantInt>(MD);
+  return ID && ID->getBitWidth() == 128;
+}
+
+static bool isMeasurementContext(const Metadata *MD, bool AllowEmpty) {
+  const auto *Context = dyn_cast_if_present<MDTuple>(MD);
+  if (!Context || (!AllowEmpty && Context->getNumOperands() == 0))
+    return false;
+  for (const MDOperand &Op : Context->operands()) {
+    const auto *Frame = dyn_cast_if_present<MDTuple>(Op.get());
+    if (!Frame || Frame->getNumOperands() != 2 ||
+        !isMeasurementID(Frame->getOperand(0)) ||
+        !isMeasurementID(Frame->getOperand(1)))
+      return false;
+  }
+  return true;
+}
+
+static bool isMeasurementIterationSet(const Metadata *MD) {
+  const auto *Set = dyn_cast_if_present<MDTuple>(MD);
+  if (!Set || Set->getNumOperands() == 0)
+    return false;
+  SmallPtrSet<const Metadata *, 4> Seen;
+  for (const MDOperand &Op : Set->operands()) {
+    const auto *Point = dyn_cast_if_present<MDTuple>(Op.get());
+    if (!Point)
+      return false;
+    for (const MDOperand &Coord : Point->operands()) {
+      const auto *Axis = dyn_cast_if_present<MDTuple>(Coord.get());
+      if (!Axis || Axis->getNumOperands() != 1 ||
+          !isMeasurementID(Axis->getOperand(0)))
+        return false;
+    }
+    if (!Seen.insert(measurement::canonicalTuple(Point)).second)
+      return false;
+  }
+  return true;
+}
+
 /// verifyInstruction - Verify that an instruction is well formed.
 ///
 void Verifier::visitInstruction(Instruction &I) {
@@ -5901,8 +5942,30 @@ void Verifier::visitInstruction(Instruction &I) {
     for (const MDOperand &Op : MD->operands()) {
       Check(isa_and_nonnull<MDTuple>(Op.get()) && Op.get() != MD,
             "expected a measurement record", MD, &I);
-      Check(Seen.insert(Op.get()).second, "duplicate measurement record", MD,
-            &I);
+      const auto *Record = cast<MDTuple>(Op.get());
+      Check(Record->getNumOperands() == 4 &&
+                isMeasurementID(Record->getOperand(0)) &&
+                isMeasurementID(Record->getOperand(1)),
+            "expected instance and region IDs in measurement record", MD, &I);
+      Check(isMeasurementContext(Record->getOperand(2), true),
+            "invalid measurement inline context", MD, &I);
+      Check(isMeasurementIterationSet(Record->getOperand(3)),
+            "invalid measurement iteration set", MD, &I);
+      Check(Seen.insert(measurement::origin(Record)).second,
+            "duplicate measurement record", MD, &I);
+    }
+  }
+
+  if (MDNode *MD = I.getMetadata(LLVMContext::MD_measurement_callsite)) {
+    Check(isa<CallBase>(I) && isa<MDTuple>(MD) && MD->getNumOperands() != 0,
+          "expected measurement call sites on a call", MD, &I);
+    SmallPtrSet<const Metadata *, 4> Seen;
+    for (const MDOperand &Op : MD->operands()) {
+      Check(isMeasurementContext(Op.get(), false),
+            "invalid measurement call site", MD, &I);
+      const auto *Site = cast<MDTuple>(Op.get());
+      Check(Seen.insert(measurement::canonicalTuple(Site)).second,
+            "duplicate measurement call site", MD, &I);
     }
   }
 

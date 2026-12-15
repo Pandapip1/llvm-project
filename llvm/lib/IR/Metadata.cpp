@@ -12,11 +12,13 @@
 
 #include "llvm/IR/Metadata.h"
 #include "LLVMContextImpl.h"
+#include "Measurement.h"
 #include "MetadataImpl.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -37,6 +39,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalObject.h"
 #include "llvm/IR/GlobalVariable.h"
+#include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/MDBuilder.h"
@@ -1705,17 +1708,43 @@ void Instruction::eraseMetadataIf(function_ref<bool(unsigned, MDNode *)> Pred) {
 
 void Instruction::mergeMeasurement(const Instruction &Other) {
   MDNode *Incoming = Other.getMetadata(LLVMContext::MD_measurement);
-  if (!Incoming)
-    return;
   MDNode *Current = getMetadata(LLVMContext::MD_measurement);
-  if (Current == Incoming)
+  if (Incoming && Incoming != Current) {
+    SmallMapVector<MDTuple *, SmallSetVector<Metadata *, 4>, 4> Origins;
+    for (MDNode *List : {Current, Incoming}) {
+      if (!List)
+        continue;
+      for (Metadata *Op : List->operands()) {
+        auto *Record = cast<MDTuple>(Op);
+        auto &Points = Origins[measurement::origin(Record)];
+        auto *Set = cast<MDTuple>(Record->getOperand(3));
+        for (Metadata *Point : Set->operands())
+          Points.insert(measurement::canonicalTuple(cast<MDTuple>(Point)));
+      }
+    }
+    SmallVector<Metadata *, 4> Records;
+    for (const auto &[Origin, Points] : Origins)
+      Records.push_back(MDTuple::get(
+          getContext(), {Origin->getOperand(0), Origin->getOperand(1),
+                         Origin->getOperand(2),
+                         MDTuple::get(getContext(), Points.getArrayRef())}));
+    setMetadata(LLVMContext::MD_measurement,
+                MDTuple::get(getContext(), Records));
+  }
+
+  if (!isa<CallBase>(this))
     return;
-  SmallSetVector<Metadata *, 4> Records;
-  if (Current)
-    Records.insert(Current->op_begin(), Current->op_end());
-  Records.insert(Incoming->op_begin(), Incoming->op_end());
-  setMetadata(LLVMContext::MD_measurement,
-              MDTuple::get(getContext(), Records.getArrayRef()));
+  Incoming = Other.getMetadata(LLVMContext::MD_measurement_callsite);
+  Current = getMetadata(LLVMContext::MD_measurement_callsite);
+  if (!Incoming || Incoming == Current)
+    return;
+  SmallSetVector<Metadata *, 4> Sites;
+  for (MDNode *List : {Current, Incoming})
+    if (List)
+      for (Metadata *Site : List->operands())
+        Sites.insert(measurement::canonicalTuple(cast<MDTuple>(Site)));
+  setMetadata(LLVMContext::MD_measurement_callsite,
+              MDTuple::get(getContext(), Sites.getArrayRef()));
 }
 
 void Instruction::dropUnknownNonDebugMetadata(ArrayRef<unsigned> KnownIDs) {
@@ -1727,6 +1756,7 @@ void Instruction::dropUnknownNonDebugMetadata(ArrayRef<unsigned> KnownIDs) {
   // A DIAssignID attachment is debug metadata, don't drop it.
   KnownSet.insert(LLVMContext::MD_DIAssignID);
   KnownSet.insert(LLVMContext::MD_measurement);
+  KnownSet.insert(LLVMContext::MD_measurement_callsite);
 
   Value::eraseMetadataIf([&KnownSet](unsigned MDKind, MDNode *Node) {
     return !KnownSet.count(MDKind);

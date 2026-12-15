@@ -3013,6 +3013,7 @@ static void combineMetadata(Instruction *K, const Instruction *J,
       case LLVMContext::MD_prof:
       case LLVMContext::MD_mmra:
       case LLVMContext::MD_measurement:
+      case LLVMContext::MD_measurement_callsite:
       case LLVMContext::MD_memprof:
       case LLVMContext::MD_callsite:
         break;

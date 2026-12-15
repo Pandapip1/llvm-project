@@ -9,6 +9,28 @@ define void @invalid(ptr %p) {
   store i8 3, ptr %p, !llvm.measurement !2
 ; CHECK: duplicate measurement record
   store i8 4, ptr %p, !llvm.measurement !3
+; CHECK: expected instance and region IDs in measurement record
+  store i8 5, ptr %p, !llvm.measurement !6
+; CHECK: expected instance and region IDs in measurement record
+  store i8 6, ptr %p, !llvm.measurement !8
+; CHECK: invalid measurement inline context
+  store i8 7, ptr %p, !llvm.measurement !10
+; CHECK: invalid measurement iteration set
+  store i8 8, ptr %p, !llvm.measurement !12
+; CHECK: invalid measurement iteration set
+  store i8 9, ptr %p, !llvm.measurement !14
+; CHECK: expected measurement call sites on a call
+  store i8 10, ptr %p, !llvm.measurement.callsite !5
+; CHECK: invalid measurement call site
+  call void @callee(), !llvm.measurement.callsite !5
+; CHECK: duplicate measurement call site
+  call void @callee(), !llvm.measurement.callsite !17
+; CHECK: invalid measurement iteration set
+  store i8 11, ptr %p, !llvm.measurement !20
+; CHECK: duplicate measurement record
+  store i8 12, ptr %p, !llvm.measurement !25
+; CHECK: duplicate measurement call site
+  call void @callee(), !llvm.measurement.callsite !28
   ret void
 }
 
@@ -16,4 +38,33 @@ define void @invalid(ptr %p) {
 !1 = !{i128 17}
 !2 = distinct !{!2}
 !3 = !{!4, !4}
-!4 = !{i128 37}
+!4 = !{i128 37, i128 31, !0, !5}
+!5 = !{!0}
+!6 = !{!7}
+!7 = distinct !{!7}
+!8 = !{!9}
+!9 = !{i64 1, i128 31, !0, !5}
+!10 = !{!11}
+!11 = !{i128 1, i128 31, !5, !5}
+!12 = !{!13}
+!13 = !{i128 1, i128 31, !0, !0}
+!14 = !{!15}
+!15 = !{i128 1, i128 31, !0, !16}
+!16 = !{!5}
+!17 = !{!18, !18}
+!18 = !{!19}
+!19 = !{i128 41, i128 43}
+
+!20 = !{!21}
+!21 = !{i128 37, i128 31, !0, !22}
+!22 = !{!23, !24}
+!23 = distinct !{!1}
+!24 = distinct !{!1}
+!25 = !{!4, !26}
+!26 = distinct !{i128 37, i128 31, !27, !5}
+!27 = distinct !{}
+!28 = !{!18, !29}
+!29 = distinct !{!30}
+!30 = distinct !{i128 41, i128 43}
+
+declare void @callee()
