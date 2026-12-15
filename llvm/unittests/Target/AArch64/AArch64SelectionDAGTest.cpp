@@ -12,6 +12,8 @@
 #include "llvm/CodeGen/MachineModuleInfo.h"
 #include "llvm/CodeGen/SelectionDAG.h"
 #include "llvm/CodeGen/TargetLowering.h"
+#include "llvm/IR/DiagnosticInfo.h"
+#include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/MDBuilder.h"
 #include "llvm/IR/Module.h"
 #include "llvm/MC/TargetRegistry.h"
@@ -1766,6 +1768,72 @@ TEST_F(AArch64SelectionDAGTest, ComputeKnownFPClass_UndefAndPoison) {
   EXPECT_EQ(Known.KnownFPClasses, fcNone);
   EXPECT_TRUE(Known.SignBit.has_value());
   EXPECT_FALSE(*Known.SignBit);
+}
+
+TEST(AArch64PreISelObserver, EmitObject) {
+  LLVMInitializeAArch64TargetInfo();
+  LLVMInitializeAArch64Target();
+  LLVMInitializeAArch64TargetMC();
+  LLVMInitializeAArch64AsmPrinter();
+  Triple TT("aarch64--");
+  std::string Error;
+  const Target *T = TargetRegistry::lookupTarget(TT, Error);
+  ASSERT_NE(T, nullptr) << Error;
+
+  for (auto [Level, Global] : {std::pair{CodeGenOptLevel::Default, false},
+                               std::pair{CodeGenOptLevel::None, false},
+                               std::pair{CodeGenOptLevel::None, true}}) {
+    LLVMContext Ctx;
+    SMDiagnostic Err;
+    auto M = parseAssemblyString(R"(
+      declare void @llvm.write_register.i64(metadata, i64)
+      define i64 @ordinary(i64 %x) {
+        %y = add i64 %x, 1
+        ret i64 %y
+      }
+      define void @write_sp() {
+        call void @llvm.write_register.i64(metadata !{!"sp"}, i64 0)
+        ret void
+      }
+    )", Err, Ctx);
+    ASSERT_NE(M, nullptr);
+    std::unique_ptr<TargetMachine> TM(T->createTargetMachine(
+        TT, "", "", TargetOptions(), std::nullopt, std::nullopt, Level));
+    ASSERT_NE(TM, nullptr);
+    M->setTargetTriple(TT);
+    M->setDataLayout(TM->createDataLayout());
+    TM->setGlobalISel(Global);
+    TM->setGlobalISelAbort(GlobalISelAbortMode::DisableWithDiag);
+    unsigned Fallbacks = 0;
+    Ctx.setDiagnosticHandlerCallBack(
+        [](const DiagnosticInfo *DI, void *Data) {
+          if (auto *Fallback = dyn_cast<DiagnosticInfoISelFallback>(DI)) {
+            EXPECT_EQ(Fallback->getFunction().getName(), "write_sp");
+            ++*static_cast<unsigned *>(Data);
+          } else {
+            EXPECT_GT(DI->getSeverity(), DS_Warning);
+          }
+        },
+        &Fallbacks);
+    DenseMap<const Function *, unsigned> Visits;
+    TM->setPreISelObserver([&](const Function &F) {
+      EXPECT_EQ(F.getParent(), M.get());
+      EXPECT_FALSE(F.isDeclaration());
+      EXPECT_FALSE(F.empty());
+      ++Visits[&F];
+    });
+    SmallString<1024> Object;
+    raw_svector_ostream Out(Object);
+    legacy::PassManager PM;
+    ASSERT_FALSE(TM->addPassesToEmitFile(PM, Out, nullptr,
+                                         CodeGenFileType::ObjectFile));
+    PM.run(*M);
+    EXPECT_FALSE(Object.empty());
+    EXPECT_EQ(Fallbacks, Global ? 1u : 0u);
+    EXPECT_EQ(Visits.size(), 2u);
+    EXPECT_EQ(Visits.lookup(M->getFunction("ordinary")), 1u);
+    EXPECT_EQ(Visits.lookup(M->getFunction("write_sp")), 1u);
+  }
 }
 
 } // end namespace llvm

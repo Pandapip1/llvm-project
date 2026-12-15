@@ -185,6 +185,12 @@ MachineFunction::MachineFunction(Function &F, const TargetMachine &Target,
   init();
 }
 
+void MachineFunction::observePreISel() {
+  const auto &Observer = Target.getPreISelObserver();
+  if (Observer && !std::exchange(ObservedPreISel, true))
+    Observer(F);
+}
+
 void MachineFunction::handleInsertion(MachineInstr &MI) {
   if (TheDelegate)
     TheDelegate->MF_HandleInsertion(MI);

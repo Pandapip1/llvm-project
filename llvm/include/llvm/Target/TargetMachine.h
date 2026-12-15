@@ -26,6 +26,7 @@
 #include "llvm/Target/CGPassBuilderOption.h"
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Triple.h"
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -123,6 +124,7 @@ protected: // Can only create subclasses.
 
   // PGO related tunables.
   std::optional<PGOOptions> PGOOption;
+  std::function<void(const Function &)> PreISelObserver;
 
 public:
   TargetOptions Options;
@@ -295,6 +297,12 @@ public:
 
   /// Overrides the optimization level.
   void setOptLevel(CodeGenOptLevel Level) { OptLevel = Level; }
+
+  void setPreISelObserver(std::function<void(const Function &)> Observer) {
+    PreISelObserver = std::move(Observer);
+  }
+
+  const auto &getPreISelObserver() const { return PreISelObserver; }
 
   void setFastISel(bool Enable) { Options.EnableFastISel = Enable; }
   bool getO0WantsFastISel() { return O0WantsFastISel; }
