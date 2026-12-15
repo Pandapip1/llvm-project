@@ -1703,6 +1703,21 @@ void Instruction::eraseMetadataIf(function_ref<bool(unsigned, MDNode *)> Pred) {
   Value::eraseMetadataIf(Pred);
 }
 
+void Instruction::mergeMeasurement(const Instruction &Other) {
+  MDNode *Incoming = Other.getMetadata(LLVMContext::MD_measurement);
+  if (!Incoming)
+    return;
+  MDNode *Current = getMetadata(LLVMContext::MD_measurement);
+  if (Current == Incoming)
+    return;
+  SmallSetVector<Metadata *, 4> Records;
+  if (Current)
+    Records.insert(Current->op_begin(), Current->op_end());
+  Records.insert(Incoming->op_begin(), Incoming->op_end());
+  setMetadata(LLVMContext::MD_measurement,
+              MDTuple::get(getContext(), Records.getArrayRef()));
+}
+
 void Instruction::dropUnknownNonDebugMetadata(ArrayRef<unsigned> KnownIDs) {
   if (!hasMetadataOtherThanDebugLoc())
     return; // Nothing to remove!
@@ -1711,6 +1726,7 @@ void Instruction::dropUnknownNonDebugMetadata(ArrayRef<unsigned> KnownIDs) {
 
   // A DIAssignID attachment is debug metadata, don't drop it.
   KnownSet.insert(LLVMContext::MD_DIAssignID);
+  KnownSet.insert(LLVMContext::MD_measurement);
 
   Value::eraseMetadataIf([&KnownSet](unsigned MDKind, MDNode *Node) {
     return !KnownSet.count(MDKind);

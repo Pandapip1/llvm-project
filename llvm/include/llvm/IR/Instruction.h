@@ -492,6 +492,7 @@ public:
   /// or replaces metadata if already present, or removes it if Node is null.
   LLVM_ABI void setMetadata(unsigned KindID, MDNode *Node);
   LLVM_ABI void setMetadata(StringRef Kind, MDNode *Node);
+  LLVM_ABI void mergeMeasurement(const Instruction &Other);
 
   /// Copy metadata from \p SrcInst to this instruction. \p WL, if not empty,
   /// specifies the list of meta data that needs to be copied. If \p WL is

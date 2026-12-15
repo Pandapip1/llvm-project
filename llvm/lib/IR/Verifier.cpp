@@ -5894,6 +5894,18 @@ void Verifier::visitInstruction(Instruction &I) {
   if (MDNode *MMRA = I.getMetadata(LLVMContext::MD_mmra))
     visitMMRAMetadata(I, MMRA);
 
+  if (MDNode *MD = I.getMetadata(LLVMContext::MD_measurement)) {
+    Check(isa<MDTuple>(MD) && MD->getNumOperands() != 0,
+          "expected a non-empty measurement tuple", MD, &I);
+    SmallPtrSet<const Metadata *, 4> Seen;
+    for (const MDOperand &Op : MD->operands()) {
+      Check(isa_and_nonnull<MDTuple>(Op.get()) && Op.get() != MD,
+            "expected a measurement record", MD, &I);
+      Check(Seen.insert(Op.get()).second, "duplicate measurement record", MD,
+            &I);
+    }
+  }
+
   if (MDNode *Annotation = I.getMetadata(LLVMContext::MD_annotation))
     visitAnnotationMetadata(Annotation);
 

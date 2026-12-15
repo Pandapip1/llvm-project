@@ -9111,6 +9111,18 @@ call void @foo(), !inline_history !0
 !0 = !{ptr @bar, null, ptr @baz}
 ```
 
+#### '`llvm.measurement`' Metadata
+
+An instruction's `!llvm.measurement` attachment identifies the source
+regions that contributed to it. The attachment is a nonempty tuple of
+unique measurement records. Each record is a metadata tuple. The attachment
+does not affect program semantics.
+
+When common subexpression elimination replaces several computations
+with one, the surviving instruction carries the union of their records.
+A record shared by the inputs appears once. This also applies when
+only the eliminated instruction carries a measurement.
+
 #### '`elf_section_properties`' Metadata
 
 The '`elf_section_properties`' metadata is attached to a function or

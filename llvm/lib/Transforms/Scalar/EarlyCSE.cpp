@@ -1254,8 +1254,9 @@ Value *EarlyCSE::getMatchingValue(LoadValue &InVal, ParseMemoryInst &MemInst,
   return Result;
 }
 
-static void combineIRFlags(Instruction &From, Value *To) {
+static void combineCSEProperties(Instruction &From, Value *To) {
   if (auto *I = dyn_cast<Instruction>(To)) {
+    I->mergeMeasurement(From);
     // If I being poison triggers UB, there is no need to drop those
     // flags. Otherwise, only retain flags present on both I and Inst.
     // TODO: Currently some fast-math flags are not treated as
@@ -1514,7 +1515,7 @@ bool EarlyCSE::processNode(DomTreeNode *Node) {
           LLVM_DEBUG(dbgs() << "Skipping due to debug counter\n");
           continue;
         }
-        combineIRFlags(Inst, V);
+        combineCSEProperties(Inst, V);
         Inst.replaceAllUsesWith(V);
         salvageKnowledge(&Inst, &AC);
         removeMSSA(Inst);
@@ -1616,7 +1617,7 @@ bool EarlyCSE::processNode(DomTreeNode *Node) {
           LLVM_DEBUG(dbgs() << "Skipping due to debug counter\n");
           continue;
         }
-        combineIRFlags(Inst, InVal.first);
+        combineCSEProperties(Inst, InVal.first);
         if (!Inst.use_empty())
           Inst.replaceAllUsesWith(InVal.first);
         salvageKnowledge(&Inst, &AC);
@@ -1647,7 +1648,7 @@ bool EarlyCSE::processNode(DomTreeNode *Node) {
       if (Value *V = AvailableGEPs.lookup(GEPVal)) {
         LLVM_DEBUG(dbgs() << "EarlyCSE CSE GEP: " << Inst << "  to: " << *V
                           << '\n');
-        combineIRFlags(Inst, V);
+        combineCSEProperties(Inst, V);
         Inst.replaceAllUsesWith(V);
         salvageKnowledge(&Inst, &AC);
         removeMSSA(Inst);
