@@ -1713,11 +1713,13 @@ static MDTuple *concatMeasurementTuples(const MDTuple *Outer,
   return measurement::canonicalTuple(MDTuple::get(Outer->getContext(), Values));
 }
 
-static void mergeMeasurementRecords(Instruction &I, unsigned Kind,
-                                    MDNode *Incoming, MDNode *CallSites) {
-  MDNode *Current = I.getMetadata(Kind);
-  if ((!Incoming || Current == Incoming) && (!CallSites || !Current))
-    return;
+static MDNode *combineMeasurementRecords(MDNode *Current, MDNode *Incoming,
+                                         MDNode *CallSites) {
+  if (!Current)
+    return Incoming;
+  if ((!Incoming || Current == Incoming) && !CallSites)
+    return Current;
+  LLVMContext &C = Current->getContext();
   SmallMapVector<MDTuple *, SmallSetVector<Metadata *, 4>, 4> Origins;
   auto Add = [&](MDNode *Records, const MDTuple *Site) {
     if (!Records)
@@ -1729,7 +1731,7 @@ static void mergeMeasurementRecords(Instruction &I, unsigned Kind,
         SmallVector<Metadata *, 4> Key(Origin->operands());
         Key.back() = concatMeasurementTuples(
             cast<MDTuple>(Site->getOperand(0)), cast<MDTuple>(Key.back()));
-        Origin = MDTuple::get(I.getContext(), Key);
+        Origin = MDTuple::get(C, Key);
       }
       auto &Points = Origins[Origin];
       auto *Set = cast<MDTuple>(Record->operands().back());
@@ -1754,10 +1756,22 @@ static void mergeMeasurementRecords(Instruction &I, unsigned Kind,
   SmallVector<Metadata *, 4> Records;
   for (const auto &[Origin, Points] : Origins) {
     SmallVector<Metadata *, 4> Fields(Origin->operands());
-    Fields.push_back(MDTuple::get(I.getContext(), Points.getArrayRef()));
-    Records.push_back(MDTuple::get(I.getContext(), Fields));
+    Fields.push_back(MDTuple::get(C, Points.getArrayRef()));
+    Records.push_back(MDTuple::get(C, Fields));
   }
-  I.setMetadata(Kind, MDTuple::get(I.getContext(), Records));
+  return MDTuple::get(C, Records);
+}
+
+MDNode *MDNode::mergeMeasurement(MDNode *A, MDNode *B) {
+  return combineMeasurementRecords(A, B, nullptr);
+}
+
+static void mergeMeasurementRecords(Instruction &I, unsigned Kind,
+                                    MDNode *Incoming, MDNode *CallSites) {
+  MDNode *Current = I.getMetadata(Kind);
+  MDNode *Combined = combineMeasurementRecords(Current, Incoming, CallSites);
+  if (Combined != Current)
+    I.setMetadata(Kind, Combined);
 }
 
 void Instruction::inlineMeasurement(const CallBase &Caller) {

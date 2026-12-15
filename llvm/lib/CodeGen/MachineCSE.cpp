@@ -722,6 +722,7 @@ bool MachineCSEImpl::ProcessBlockCSE(MachineBasicBlock *MBB) {
         ++NumCrossBBCSEs;
       }
 
+      CSMI->mergeMeasurement(*MI.getMF(), MI.getMeasurement());
       MI.eraseFromParent();
       ++NumCSEs;
       if (!PhysRefs.empty())

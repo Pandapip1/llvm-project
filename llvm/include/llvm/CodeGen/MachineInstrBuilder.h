@@ -431,7 +431,7 @@ public:
     if (MIMD.getMMRAMetadata())
       MI->setMMRAMetadata(*MF, MIMD.getMMRAMetadata());
     if (MIMD.getMeasurement())
-      MI->setMeasurement(*MF, MIMD.getMeasurement());
+      MI->mergeMeasurement(*MF, MIMD.getMeasurement());
     if (MIMD.getDeactivationSymbol())
       MI->setDeactivationSymbol(*MF, MIMD.getDeactivationSymbol());
     return *this;

@@ -2015,6 +2015,7 @@ public:
   LLVM_ABI void setPCSections(MachineFunction &MF, MDNode *MD);
 
   LLVM_ABI void setMeasurement(MachineFunction &MF, MDNode *Measurement);
+  LLVM_ABI void mergeMeasurement(MachineFunction &MF, MDNode *Measurement);
   LLVM_ABI void setMMRAMetadata(MachineFunction &MF, MDNode *MMRAs);
 
   /// Set the CFI type for the instruction.
