@@ -778,9 +778,12 @@ int main(int argc, char **argv) {
       Printer.addView(std::move(IV));
     }
 
-    if (PrintSummaryView)
-      Printer.addView(
-          std::make_unique<mca::SummaryView>(SM, Insts, DispatchWidth));
+    mca::SummaryView *Summary = nullptr;
+    if (PrintSummaryView) {
+      auto View = std::make_unique<mca::SummaryView>(SM, Insts, DispatchWidth);
+      Summary = View.get();
+      Printer.addView(std::move(View));
+    }
 
     if (EnableBottleneckAnalysis) {
       if (!IsOutOfOrder) {
@@ -841,7 +844,12 @@ int main(int argc, char **argv) {
         Printer.addView(std::move(CBView));
     }
 
-    if (!runPipeline(*P))
+    bool Success = runPipeline(*P);
+    if (Summary && !Summary->getDiagnostic().empty()) {
+      WithColor::error() << Summary->getDiagnostic() << '\n';
+      return 1;
+    }
+    if (!Success)
       return 1;
 
     if (PrintJson) {

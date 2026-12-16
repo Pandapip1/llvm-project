@@ -107,10 +107,12 @@ Error MCATestBase::runBaselineMCA(
   auto P = MCA.createDefaultPipeline(ThePO, SM, *CB);
 
   SmallVector<std::unique_ptr<mca::View>, 1> DefaultViews;
+  SummaryView *Summary = nullptr;
   if (Views.empty()) {
     // By default, we only add SummaryView.
     auto SV = std::make_unique<SummaryView>(STI->getSchedModel(), Insts,
                                             ThePO.DispatchWidth);
+    Summary = SV.get();
     P->addEventListener(SV.get());
     DefaultViews.emplace_back(std::move(SV));
   } else {
@@ -120,6 +122,9 @@ Error MCATestBase::runBaselineMCA(
 
   // Run the pipeline.
   Expected<unsigned> Cycles = P->run();
+  if (Summary && !Summary->getDiagnostic().empty())
+    return joinErrors(Cycles.takeError(),
+                      createStringError(Summary->getDiagnostic()));
   if (!Cycles)
     return Cycles.takeError();
 

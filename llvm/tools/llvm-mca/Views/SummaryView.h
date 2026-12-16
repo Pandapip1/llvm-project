@@ -29,6 +29,7 @@
 #define LLVM_TOOLS_LLVM_MCA_SUMMARYVIEW_H
 
 #include "llvm/MC/MCSchedule.h"
+#include "llvm/MCA/Support.h"
 #include "llvm/MCA/View.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -42,8 +43,8 @@ class SummaryView : public View {
   const unsigned DispatchWidth;
   unsigned LastInstructionIdx;
   unsigned TotalCycles;
-  // The total number of micro opcodes contributed by a block of instructions.
-  unsigned NumMicroOps;
+  BlockResourceUsage Resources;
+  std::string Diagnostic;
 
   struct DisplayValues {
     unsigned Instructions;
@@ -57,19 +58,6 @@ class SummaryView : public View {
     double BlockRThroughput;
   };
 
-  // For each processor resource, this vector stores the cumulative number of
-  // resource cycles consumed by the analyzed code block.
-  llvm::SmallVector<unsigned, 8> ProcResourceUsage;
-
-  // Each processor resource is associated with a so-called processor resource
-  // mask. This vector allows to correlate processor resource IDs with processor
-  // resource masks. There is exactly one element per each processor resource
-  // declared by the scheduling model.
-  llvm::SmallVector<uint64_t, 8> ProcResourceMasks;
-
-  // Used to map resource indices to actual processor resource IDs.
-  llvm::SmallVector<unsigned, 8> ResIdx2ProcResID;
-
   /// Compute the data we want to print out in the object DV.
   void collectData(DisplayValues &DV) const;
 
@@ -77,6 +65,7 @@ public:
   SummaryView(const llvm::MCSchedModel &Model, llvm::ArrayRef<llvm::MCInst> S,
               unsigned Width);
 
+  StringRef getDiagnostic() const { return Diagnostic; }
   void onCycleEnd() override { ++TotalCycles; }
   void onEvent(const HWInstructionEvent &Event) override;
   void printView(llvm::raw_ostream &OS) const override;
