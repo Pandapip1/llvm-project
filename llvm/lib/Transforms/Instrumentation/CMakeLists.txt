@@ -16,6 +16,7 @@ add_llvm_component_library(LLVMInstrumentation
   KCFI.cpp
   LowerAllowCheckPass.cpp
   MeasurementPlacement.cpp
+  MeasurementReachability.cpp
   PGOCtxProfFlattening.cpp
   PGOCtxProfLowering.cpp
   PGOForceFunctionAttrs.cpp
