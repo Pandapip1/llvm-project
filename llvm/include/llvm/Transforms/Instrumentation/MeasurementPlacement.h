@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Adds each block's !measurement.block_cost to its accumulator: once per
+// Adds each block's !measurement.block_cost to its accumulators: once per
 // execution of the block, or once before a single-path loop with an exact
 // trip count n as n times the loop body's cost.
 //

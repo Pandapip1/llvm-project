@@ -27,11 +27,6 @@ constexpr StringLiteral BlockCostKind = "measurement.block_cost";
 
 enum BlockCostOperand : unsigned { AccumulatorOperand, CostOperand, NumOperands };
 
-struct BlockCost {
-  GlobalVariable *Accumulator;
-  uint64_t Cost;
-};
-
 using AccumulatorCosts = MapVector<GlobalVariable *, uint64_t>;
 
 struct LoopAdd {
@@ -40,31 +35,37 @@ struct LoopAdd {
   const SCEV *Amount;
 };
 
-std::optional<BlockCost> readBlockCost(const BasicBlock &BB, unsigned Kind) {
+std::optional<AccumulatorCosts> readBlockCosts(const BasicBlock &BB,
+                                               unsigned Kind) {
   const Instruction *Term = BB.getTerminator();
   const MDNode *Node = Term->getMetadata(Kind);
   if (!Node)
     return std::nullopt;
   const DataLayout &DL = BB.getDataLayout();
   Type *I64 = Type::getInt64Ty(BB.getContext());
-  auto *Accumulator =
-      Node->getNumOperands() == NumOperands
-          ? mdconst::dyn_extract_or_null<GlobalVariable>(
-                Node->getOperand(AccumulatorOperand))
-          : nullptr;
-  auto *Cost = Node->getNumOperands() == NumOperands
-                   ? mdconst::dyn_extract_or_null<ConstantInt>(
-                         Node->getOperand(CostOperand))
-                   : nullptr;
-  if (!Accumulator || !Cost || Cost->getType() != I64 ||
-      DL.getTypeStoreSize(Accumulator->getValueType()) !=
-          DL.getTypeStoreSize(I64)) {
+  auto Malformed = [&] {
     BB.getContext().emitError(
         Term, Twine("!") + BlockCostKind +
-                  " must be !{ptr <64-bit accumulator>, i64 <cost>}");
+                  " must be !{ptr <64-bit accumulator>, i64 <cost>, ...} "
+                  "with each accumulator at most once");
     return std::nullopt;
+  };
+  unsigned Count = Node->getNumOperands();
+  if (Count == 0 || Count % NumOperands)
+    return Malformed();
+  AccumulatorCosts Costs;
+  for (unsigned Pair = 0; Pair != Count; Pair += NumOperands) {
+    auto *Accumulator = mdconst::dyn_extract_or_null<GlobalVariable>(
+        Node->getOperand(Pair + AccumulatorOperand));
+    auto *Cost = mdconst::dyn_extract_or_null<ConstantInt>(
+        Node->getOperand(Pair + CostOperand));
+    if (!Accumulator || !Cost || Cost->getType() != I64 ||
+        DL.getTypeStoreSize(Accumulator->getValueType()) !=
+            DL.getTypeStoreSize(I64) ||
+        !Costs.insert({Accumulator, Cost->getZExtValue()}).second)
+      return Malformed();
   }
-  return BlockCost{Accumulator, Cost->getZExtValue()};
+  return Costs;
 }
 
 bool completesEveryIteration(const Loop &L) {
@@ -114,10 +115,10 @@ void addToAccumulator(Instruction *InsertPt, GlobalVariable *Accumulator,
 PreservedAnalyses MeasurementPlacementPass::run(Function &F,
                                                 FunctionAnalysisManager &AM) {
   unsigned Kind = F.getContext().getMDKindID(BlockCostKind);
-  MapVector<BasicBlock *, BlockCost> Costs;
+  MapVector<BasicBlock *, AccumulatorCosts> Costs;
   for (BasicBlock &BB : F)
-    if (std::optional<BlockCost> Cost = readBlockCost(BB, Kind))
-      Costs.insert({&BB, *Cost});
+    if (std::optional<AccumulatorCosts> BlockCosts = readBlockCosts(BB, Kind))
+      Costs.insert({&BB, std::move(*BlockCosts)});
   if (Costs.empty())
     return PreservedAnalyses::all();
 
@@ -137,7 +138,8 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
       Hoisted.insert(BB);
       auto It = Costs.find(BB);
       if (It != Costs.end())
-        Body[It->second.Accumulator] += It->second.Cost;
+        for (auto [Accumulator, Cost] : It->second)
+          Body[Accumulator] += Cost;
     }
     Type *I64 = Type::getInt64Ty(F.getContext());
     for (auto [Accumulator, Cost] : Body)
@@ -152,9 +154,10 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
         {Add, Expander.expandCodeFor(Add.Amount, Add.Amount->getType(),
                                      Add.Preheader->getTerminator())});
 
-  for (auto &[BB, Cost] : Costs) {
+  for (auto &[BB, BlockCosts] : Costs) {
     BB->getTerminator()->setMetadata(Kind, nullptr);
-    if (Hoisted.contains(BB) || !Cost.Cost)
+    if (Hoisted.contains(BB) ||
+        all_of(BlockCosts, [](const auto &Entry) { return !Entry.second; }))
       continue;
     BasicBlock::iterator InsertPt = BB->getFirstInsertionPt();
     if (InsertPt == BB->end()) {
@@ -163,9 +166,11 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
                                    " has no insertion point");
       continue;
     }
-    addToAccumulator(&*InsertPt, Cost.Accumulator,
-                     ConstantInt::get(Type::getInt64Ty(F.getContext()),
-                                      Cost.Cost));
+    for (auto [Accumulator, Cost] : BlockCosts)
+      if (Cost)
+        addToAccumulator(&*InsertPt, Accumulator,
+                         ConstantInt::get(Type::getInt64Ty(F.getContext()),
+                                          Cost));
   }
   for (auto &[Add, Amount] : Amounts)
     addToAccumulator(Add.Preheader->getTerminator(), Add.Accumulator, Amount);
