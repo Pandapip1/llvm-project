@@ -349,6 +349,8 @@ enum GlobalValueSummarySymtabCodes {
   //  numver x version]
   FS_COMBINED_ALLOC_INFO_NO_CONTEXT = 33,
   FS_SIGNATURE_TYPES = 34,
+  // [n x accumulator guid]
+  FS_MEASUREMENT_ROOTS = 35,
 };
 
 enum MetadataCodes {

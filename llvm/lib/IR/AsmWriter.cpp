@@ -3636,6 +3636,14 @@ void AssemblyWriter::printFunctionSummary(const FunctionSummary *FS) {
     Out << ")";
   }
 
+  if (!FS->measurementRoots().empty()) {
+    Out << ", measurementRoots: (";
+    ListSeparator MRS;
+    for (GlobalValue::GUID Accumulator : FS->measurementRoots())
+      Out << MRS << Accumulator;
+    Out << ")";
+  }
+
   auto PrintRange = [&](const ConstantRange &Range) {
     Out << "[" << Range.getSignedMin() << ", " << Range.getSignedMax() << "]";
   };

@@ -7876,6 +7876,7 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
       PendingTypeCheckedLoadConstVCalls;
   std::vector<FunctionSummary::ParamAccess> PendingParamAccesses;
   std::optional<FunctionSummary::SignatureTypes> PendingSignatureTypes;
+  std::vector<GlobalValue::GUID> PendingMeasurementRoots;
 
   std::vector<CallsiteInfo> PendingCallsites;
   std::vector<AllocInfo> PendingAllocs;
@@ -8014,6 +8015,7 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
           std::move(PendingAllocs));
       if (PendingSignatureTypes)
         FS->setSignatureTypes(*std::exchange(PendingSignatureTypes, {}));
+      FS->setMeasurementRoots(std::exchange(PendingMeasurementRoots, {}));
       FS->setModulePath(getThisModule()->first());
       FS->setOriginalName(GUID);
       // Set CurrentPrevailingFS only if prevailing, so subsequent MemProf
@@ -8167,6 +8169,7 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
           std::move(PendingAllocs));
       if (PendingSignatureTypes)
         FS->setSignatureTypes(*std::exchange(PendingSignatureTypes, {}));
+      FS->setMeasurementRoots(std::exchange(PendingMeasurementRoots, {}));
       LastSeenSummary = FS.get();
       if (MemProfAfterFunctionSummary)
         CurrentPrevailingFS = FS.get();
@@ -8329,6 +8332,11 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
         return error("Invalid signature types record");
       PendingSignatureTypes = FunctionSummary::SignatureTypes{
           Record[0], std::vector<uint64_t>(Record.begin() + 1, Record.end())};
+      break;
+    }
+
+    case bitc::FS_MEASUREMENT_ROOTS: {
+      PendingMeasurementRoots.assign(Record.begin(), Record.end());
       break;
     }
 

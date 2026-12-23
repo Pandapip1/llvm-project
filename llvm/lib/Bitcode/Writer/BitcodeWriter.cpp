@@ -4438,6 +4438,9 @@ static void writeFunctionTypeMetadataRecords(BitstreamWriter &Stream,
     llvm::append_range(Record, Signature->IndirectCalls);
     Stream.EmitRecord(bitc::FS_SIGNATURE_TYPES, Record);
   }
+
+  if (!FS->measurementRoots().empty())
+    Stream.EmitRecord(bitc::FS_MEASUREMENT_ROOTS, FS->measurementRoots());
 }
 
 /// Collect type IDs from type tests used by function.

@@ -412,6 +412,7 @@ enum Kind {
   kw_insts,
   kw_signature,
   kw_indirectCalls,
+  kw_measurementRoots,
   kw_funcFlags,
   kw_readNone,
   kw_readOnly,

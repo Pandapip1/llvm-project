@@ -983,6 +983,8 @@ public:
 
   LLVM_ABI static uint64_t signatureTypeId(const FunctionType *Ty);
 
+  static constexpr StringLiteral MeasurementRootAttribute = "measurement-root";
+
   /// Create an empty FunctionSummary (with specified call edges).
   /// Used to represent external nodes and the dummy root node.
   static FunctionSummary
@@ -1046,6 +1048,8 @@ private:
   std::unique_ptr<AllocsTy> Allocs;
 
   std::optional<SignatureTypes> Signature;
+
+  std::vector<GlobalValue::GUID> MeasurementRoots;
 
 public:
   FunctionSummary(GVFlags Flags, unsigned NumInsts, FFlags FunFlags,
@@ -1167,6 +1171,14 @@ public:
   }
 
   void setSignatureTypes(SignatureTypes Types) { Signature = std::move(Types); }
+
+  ArrayRef<GlobalValue::GUID> measurementRoots() const {
+    return MeasurementRoots;
+  }
+
+  void setMeasurementRoots(std::vector<GlobalValue::GUID> Accumulators) {
+    MeasurementRoots = std::move(Accumulators);
+  }
 
   /// Add a type test to the summary. This is used by WholeProgramDevirt if we
   /// were unable to devirtualize a checked call.
