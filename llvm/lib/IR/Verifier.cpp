@@ -5755,29 +5755,6 @@ static bool isMeasurementIterationSet(const Metadata *MD) {
   return true;
 }
 
-Error llvm::verifyMeasurementMetadata(const MDNode &MD) {
-  if (!isa<MDTuple>(MD) || MD.getNumOperands() == 0)
-    return createStringError("expected a non-empty measurement tuple");
-  SmallPtrSet<const Metadata *, 4> Seen;
-  for (const MDOperand &Op : MD.operands()) {
-    auto *Record = dyn_cast_if_present<MDTuple>(Op.get());
-    if (!Record || Record == &MD)
-      return createStringError("expected a measurement record");
-    if (Record->getNumOperands() != 4 ||
-        !isMeasurementID(Record->getOperand(0)) ||
-        !isMeasurementID(Record->getOperand(1)))
-      return createStringError(
-          "expected instance and region IDs in measurement record");
-    if (!isMeasurementContext(Record->getOperand(2), true))
-      return createStringError("invalid measurement inline context");
-    if (!isMeasurementIterationSet(Record->getOperand(3)))
-      return createStringError("invalid measurement iteration set");
-    if (!Seen.insert(measurement::origin(Record)).second)
-      return createStringError("duplicate measurement record");
-  }
-  return Error::success();
-}
-
 /// verifyInstruction - Verify that an instruction is well formed.
 ///
 void Verifier::visitInstruction(Instruction &I) {
@@ -6046,9 +6023,23 @@ void Verifier::visitInstruction(Instruction &I) {
   }
 
   if (MDNode *MD = I.getMetadata(LLVMContext::MD_measurement)) {
-    if (llvm::Error Err = verifyMeasurementMetadata(*MD)) {
-      CheckFailed(toString(std::move(Err)), MD, &I);
-      return;
+    Check(isa<MDTuple>(MD) && MD->getNumOperands() != 0,
+          "expected a non-empty measurement tuple", MD, &I);
+    SmallPtrSet<const Metadata *, 4> Seen;
+    for (const MDOperand &Op : MD->operands()) {
+      Check(isa_and_nonnull<MDTuple>(Op.get()) && Op.get() != MD,
+            "expected a measurement record", MD, &I);
+      const auto *Record = cast<MDTuple>(Op.get());
+      Check(Record->getNumOperands() == 4 &&
+                isMeasurementID(Record->getOperand(0)) &&
+                isMeasurementID(Record->getOperand(1)),
+            "expected instance and region IDs in measurement record", MD, &I);
+      Check(isMeasurementContext(Record->getOperand(2), true),
+            "invalid measurement inline context", MD, &I);
+      Check(isMeasurementIterationSet(Record->getOperand(3)),
+            "invalid measurement iteration set", MD, &I);
+      Check(Seen.insert(measurement::origin(Record)).second,
+            "duplicate measurement record", MD, &I);
     }
   }
 

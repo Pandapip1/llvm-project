@@ -17,9 +17,7 @@ void MachineModuleSlotTracker::processMachineFunctionMetadata(
     AbstractSlotTrackerStorage *AST, const MachineFunction &MF) {
   // Create metadata created within the backend.
   for (const MachineBasicBlock &MBB : MF)
-    for (const MachineInstr &MI : MBB.instrs()) {
-      if (MDNode *Measurement = MI.getMeasurement())
-        AST->createMetadataSlot(Measurement);
+    for (const MachineInstr &MI : MBB.instrs())
       for (const MachineMemOperand *MMO : MI.memoperands()) {
         AAMDNodes AAInfo = MMO->getAAInfo();
         if (AAInfo.TBAA)
@@ -31,7 +29,6 @@ void MachineModuleSlotTracker::processMachineFunctionMetadata(
         if (AAInfo.NoAlias)
           AST->createMetadataSlot(AAInfo.NoAlias);
       }
-    }
 }
 
 void MachineModuleSlotTracker::processMachineModule(

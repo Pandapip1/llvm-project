@@ -56,7 +56,6 @@
 #include "llvm/IR/Type.h"
 #include "llvm/IR/Value.h"
 #include "llvm/IR/ValueSymbolTable.h"
-#include "llvm/IR/Verifier.h"
 #include "llvm/MC/LaneBitmask.h"
 #include "llvm/MC/MCContext.h"
 #include "llvm/MC/MCDwarf.h"
@@ -528,7 +527,7 @@ public:
   bool parsePreOrPostInstrSymbol(MCSymbol *&Symbol);
   bool parseHeapAllocMarker(MDNode *&Node);
   bool parsePCSections(MDNode *&Node);
-  bool parseMetadataAttachment(MDNode *&Node);
+  bool parseMMRA(MDNode *&Node);
 
   bool parseTargetImmMnemonic(const unsigned OpCode, const unsigned OpIdx,
                               MachineOperand &Dest, const MIRFormatter &MF);
@@ -1111,7 +1110,6 @@ bool MIParser::parse(MachineInstr *&MI) {
          Token.isNot(MIToken::kw_post_instr_symbol) &&
          Token.isNot(MIToken::kw_heap_alloc_marker) &&
          Token.isNot(MIToken::kw_pcsections) && Token.isNot(MIToken::kw_mmra) &&
-         Token.isNot(MIToken::kw_measurement) &&
          Token.isNot(MIToken::kw_cfi_type) &&
          Token.isNot(MIToken::kw_deactivation_symbol) &&
          Token.isNot(MIToken::kw_debug_location) &&
@@ -1148,18 +1146,8 @@ bool MIParser::parse(MachineInstr *&MI) {
     if (parsePCSections(PCSections))
       return true;
   MDNode *MMRA = nullptr;
-  if (Token.is(MIToken::kw_mmra) && parseMetadataAttachment(MMRA))
+  if (Token.is(MIToken::kw_mmra) && parseMMRA(MMRA))
     return true;
-  MDNode *Measurement = nullptr;
-  if (Token.is(MIToken::kw_measurement)) {
-    auto Loc = Token.location();
-    if (parseMetadataAttachment(Measurement))
-      return true;
-    if (!Measurement)
-      return error(Loc, "expected measurement metadata");
-    if (llvm::Error Err = verifyMeasurementMetadata(*Measurement))
-      return error(Loc, toString(std::move(Err)));
-  }
   unsigned CFIType = 0;
   if (Token.is(MIToken::kw_cfi_type)) {
     lex();
@@ -1259,8 +1247,6 @@ bool MIParser::parse(MachineInstr *&MI) {
     MI->setPCSections(MF, PCSections);
   if (MMRA)
     MI->setMMRAMetadata(MF, MMRA);
-  if (Measurement)
-    MI->setMeasurement(MF, Measurement);
   if (CFIType)
     MI->setCFIType(MF, CFIType);
   if (DS)
@@ -1437,13 +1423,6 @@ bool MIParser::parseMDNodeVector(SmallVectorImpl<Metadata *> &Elts) {
 // ::= !42
 // ::= !"string"
 bool MIParser::parseMetadata(Metadata *&MD) {
-  if (Token.is(MIToken::Identifier) && Token.range().starts_with("i")) {
-    MachineOperand Value = MachineOperand::CreateImm(0);
-    if (parseTypedImmediateOperand(Value))
-      return true;
-    MD = ConstantAsMetadata::get(const_cast<ConstantInt *>(Value.getCImm()));
-    return false;
-  }
   if (Token.isNot(MIToken::exclaim))
     return error("expected '!' here");
   lex();
@@ -3934,12 +3913,9 @@ bool MIParser::parsePCSections(MDNode *&Node) {
   return false;
 }
 
-bool MIParser::parseMetadataAttachment(MDNode *&Node) {
-  assert((Token.is(MIToken::kw_mmra) || Token.is(MIToken::kw_measurement)) &&
-         "Invalid token for a metadata attachment!");
+bool MIParser::parseMMRA(MDNode *&Node) {
+  assert(Token.is(MIToken::kw_mmra) && "Invalid token for MMRA!");
   lex();
-  if (Token.isNot(MIToken::exclaim))
-    return error("expected a metadata reference starting with '!'");
   if (parseMDNode(Node))
     return true;
   if (Token.isNewlineOrEOF() || Token.is(MIToken::coloncolon) ||

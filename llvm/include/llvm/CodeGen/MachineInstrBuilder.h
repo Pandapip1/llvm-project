@@ -143,25 +143,21 @@ public:
   explicit MIMetadata(const Instruction &From)
       : DL(From.getDebugLoc()),
         PCSections(From.getMetadata(LLVMContext::MD_pcsections)),
-        DeactivationSymbol(getDeactivationSymbol(&From)),
-        Measurement(From.getMetadata(LLVMContext::MD_measurement)) {}
+        DeactivationSymbol(getDeactivationSymbol(&From)) {}
   explicit MIMetadata(const MachineInstr &From)
       : DL(From.getDebugLoc()), PCSections(From.getPCSections()),
-        DeactivationSymbol(From.getDeactivationSymbol()),
-        Measurement(From.getMeasurement()) {}
+        DeactivationSymbol(From.getDeactivationSymbol()) {}
 
   const DebugLoc &getDL() const { return DL; }
   MDNode *getPCSections() const { return PCSections; }
   MDNode *getMMRAMetadata() const { return MMRA; }
   Value *getDeactivationSymbol() const { return DeactivationSymbol; }
-  MDNode *getMeasurement() const { return Measurement; }
 
 private:
   DebugLoc DL;
   MDNode *PCSections = nullptr;
   MDNode *MMRA = nullptr;
   Value *DeactivationSymbol = nullptr;
-  MDNode *Measurement = nullptr;
 
   static inline Value *getDeactivationSymbol(const Instruction *I) {
     if (auto *CB = dyn_cast<CallBase>(I))
@@ -430,8 +426,6 @@ public:
       MI->setPCSections(*MF, MIMD.getPCSections());
     if (MIMD.getMMRAMetadata())
       MI->setMMRAMetadata(*MF, MIMD.getMMRAMetadata());
-    if (MIMD.getMeasurement())
-      MI->setMeasurement(*MF, MIMD.getMeasurement());
     if (MIMD.getDeactivationSymbol())
       MI->setDeactivationSymbol(*MF, MIMD.getDeactivationSymbol());
     return *this;

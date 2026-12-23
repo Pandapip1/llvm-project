@@ -23,7 +23,6 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/Support/Compiler.h"
-#include "llvm/Support/Error.h"
 #include <utility>
 
 namespace llvm {
@@ -102,8 +101,6 @@ LLVM_ABI bool verifyFunction(const Function &F, raw_ostream *OS = nullptr);
 /// info errors can be "recovered" from by stripping the debug info.
 LLVM_ABI bool verifyModule(const Module &M, raw_ostream *OS = nullptr,
                            bool *BrokenDebugInfo = nullptr);
-
-LLVM_ABI Error verifyMeasurementMetadata(const MDNode &MD);
 
 LLVM_ABI FunctionPass *createVerifierPass(bool FatalErrors = true);
 

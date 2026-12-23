@@ -931,10 +931,6 @@ static void printMI(raw_ostream &OS, MFPrintState &State,
     OS << LS << "mmra ";
     MMRA->printAsOperand(OS, State.MST);
   }
-  if (MDNode *Measurement = MI.getMeasurement()) {
-    OS << LS << "measurement ";
-    Measurement->printAsOperand(OS, State.MST);
-  }
   if (uint32_t CFIType = MI.getCFIType())
     OS << LS << "cfi-type " << CFIType;
   if (Value *DS = MI.getDeactivationSymbol()) {
