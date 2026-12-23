@@ -603,7 +603,6 @@ void SelectionDAGISel::initializeAnalysisResults(MachineFunctionPass &MFP) {
 }
 
 bool SelectionDAGISel::runOnMachineFunction(MachineFunction &mf) {
-  mf.observePreISel();
   SwiftError->setFunction(mf);
   const Function &Fn = mf.getFunction();
 

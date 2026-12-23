@@ -4225,7 +4225,6 @@ static bool checkForMustTailInVarArgFn(bool IsVarArg, const BasicBlock &BB) {
 }
 
 bool IRTranslator::runOnMachineFunction(MachineFunction &CurMF) {
-  CurMF.observePreISel();
   MF = &CurMF;
   const Function &F = MF->getFunction();
   ORE = std::make_unique<OptimizationRemarkEmitter>(&F);

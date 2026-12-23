@@ -414,7 +414,6 @@ class LLVM_ABI MachineFunction {
   bool HasEHFunclets = false;
   bool HasFakeUses = false;
   bool IsOutlined = false;
-  bool ObservedPreISel = false;
 
   /// BBID to assign to the next basic block of this function.
   unsigned NextBBID = 0;
@@ -706,8 +705,6 @@ public:
   MachineFunction(const MachineFunction &) = delete;
   MachineFunction &operator=(const MachineFunction &) = delete;
   ~MachineFunction();
-
-  void observePreISel();
 
   /// Reset the instance as if it was just created.
   void reset() {
