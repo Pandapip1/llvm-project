@@ -12,13 +12,16 @@
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/ScalarEvolution.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
+#include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Metadata.h"
+#include "llvm/Transforms/Utils/LowerMemIntrinsics.h"
 #include "llvm/Transforms/Utils/ScalarEvolutionExpander.h"
 
 using namespace llvm;
@@ -28,11 +31,19 @@ namespace {
 constexpr StringLiteral BlockCostKind = "measurement.block_cost";
 constexpr StringLiteral ByteCostKind = "measurement.byte_cost";
 
-enum LibcLengthOperand : unsigned { LibcLengthOperandNo = 2 };
+enum LibcOperand : unsigned {
+  LibcDestOperand,
+  LibcSourceOperand,
+  LibcLengthOperand
+};
 
-enum BlockCostOperand : unsigned { AccumulatorOperand, CostOperand, NumOperands };
+enum CostOperand : unsigned { AccumulatorOperand, FirstCostOperand };
+
+enum MoveCost : unsigned { ForwardCost, BackwardCost, NumMoveCosts };
 
 using AccumulatorCosts = MapVector<GlobalVariable *, uint64_t>;
+using AccumulatorCostTuples =
+    MapVector<GlobalVariable *, SmallVector<uint64_t, NumMoveCosts>>;
 
 struct LoopAdd {
   BasicBlock *Preheader;
@@ -40,35 +51,58 @@ struct LoopAdd {
   const SCEV *Amount;
 };
 
-std::optional<AccumulatorCosts> readCosts(const Instruction &I,
-                                          StringRef KindName) {
-  const MDNode *Node = I.getMetadata(KindName);
-  if (!Node)
-    return std::nullopt;
+std::optional<AccumulatorCostTuples>
+readCostTuples(const MDNode &Node, const Instruction &I, StringRef KindName,
+               ArrayRef<StringRef> CostNames) {
   const DataLayout &DL = I.getDataLayout();
   Type *I64 = Type::getInt64Ty(I.getContext());
   auto Malformed = [&] {
-    I.getContext().emitError(
-        &I, Twine("!") + KindName +
-                " must be !{ptr <64-bit accumulator>, i64 <cost>, ...} "
-                "with each accumulator at most once");
+    std::string Costs;
+    for (StringRef Name : CostNames)
+      Costs += (Twine(", i64 <") + Name + ">").str();
+    I.getContext().emitError(&I, Twine("!") + KindName +
+                                     " must be !{ptr <64-bit accumulator>" +
+                                     Costs +
+                                     ", ...} with each accumulator at most once");
     return std::nullopt;
   };
-  unsigned Count = Node->getNumOperands();
-  if (Count == 0 || Count % NumOperands)
+  unsigned Width = FirstCostOperand + CostNames.size();
+  unsigned Count = Node.getNumOperands();
+  if (Count == 0 || Count % Width)
     return Malformed();
-  AccumulatorCosts Costs;
-  for (unsigned Pair = 0; Pair != Count; Pair += NumOperands) {
+  AccumulatorCostTuples Costs;
+  for (unsigned Tuple = 0; Tuple != Count; Tuple += Width) {
     auto *Accumulator = mdconst::dyn_extract_or_null<GlobalVariable>(
-        Node->getOperand(Pair + AccumulatorOperand));
-    auto *Cost = mdconst::dyn_extract_or_null<ConstantInt>(
-        Node->getOperand(Pair + CostOperand));
-    if (!Accumulator || !Cost || Cost->getType() != I64 ||
-        DL.getTypeStoreSize(Accumulator->getValueType()) !=
-            DL.getTypeStoreSize(I64) ||
-        !Costs.insert({Accumulator, Cost->getZExtValue()}).second)
+        Node.getOperand(Tuple + AccumulatorOperand));
+    if (!Accumulator || DL.getTypeStoreSize(Accumulator->getValueType()) !=
+                            DL.getTypeStoreSize(I64))
+      return Malformed();
+    SmallVector<uint64_t, NumMoveCosts> Values;
+    for (unsigned Index = 0; Index != CostNames.size(); ++Index) {
+      auto *Cost = mdconst::dyn_extract_or_null<ConstantInt>(
+          Node.getOperand(Tuple + FirstCostOperand + Index));
+      if (!Cost || Cost->getType() != I64)
+        return Malformed();
+      Values.push_back(Cost->getZExtValue());
+    }
+    if (!Costs.insert({Accumulator, std::move(Values)}).second)
       return Malformed();
   }
+  return Costs;
+}
+
+std::optional<AccumulatorCosts> readBlockCosts(const BasicBlock &BB) {
+  const Instruction &Term = *BB.getTerminator();
+  const MDNode *Node = Term.getMetadata(BlockCostKind);
+  if (!Node)
+    return std::nullopt;
+  std::optional<AccumulatorCostTuples> Tuples =
+      readCostTuples(*Node, Term, BlockCostKind, {"cost"});
+  if (!Tuples)
+    return std::nullopt;
+  AccumulatorCosts Costs;
+  for (auto &[Accumulator, Values] : *Tuples)
+    Costs.insert({Accumulator, Values.front()});
   return Costs;
 }
 
@@ -102,16 +136,33 @@ const SCEV *singlePathTrips(const Loop &L, ScalarEvolution &SE,
   return Trips;
 }
 
-Value *byteLength(CallBase &Call, const TargetLibraryInfo &TLI) {
+struct ByteCall {
+  Value *Length;
+  std::optional<std::pair<Value *, Value *>> MoveSourceDest;
+};
+
+std::optional<ByteCall> byteCall(CallBase &Call, const TargetLibraryInfo &TLI) {
+  if (auto *Move = dyn_cast<MemMoveInst>(&Call))
+    return ByteCall{Move->getLength(),
+                    std::pair(Move->getRawSource(), Move->getRawDest())};
   if (auto *Mem = dyn_cast<MemIntrinsic>(&Call))
-    return Mem->getLength();
+    return ByteCall{Mem->getLength(), std::nullopt};
   LibFunc Func;
-  if (TLI.getLibFunc(Call, Func) &&
-      is_contained({LibFunc_memcpy, LibFunc_memmove, LibFunc_memset,
-                    LibFunc_memcmp, LibFunc_bcmp},
-                   Func))
-    return Call.getArgOperand(LibcLengthOperandNo);
-  return nullptr;
+  if (!TLI.getLibFunc(Call, Func))
+    return std::nullopt;
+  switch (Func) {
+  case LibFunc_memmove:
+    return ByteCall{Call.getArgOperand(LibcLengthOperand),
+                    std::pair(Call.getArgOperand(LibcSourceOperand),
+                              Call.getArgOperand(LibcDestOperand))};
+  case LibFunc_memcpy:
+  case LibFunc_memset:
+  case LibFunc_memcmp:
+  case LibFunc_bcmp:
+    return ByteCall{Call.getArgOperand(LibcLengthOperand), std::nullopt};
+  default:
+    return std::nullopt;
+  }
 }
 
 void addToAccumulator(Instruction *InsertPt, GlobalVariable *Accumulator,
@@ -132,36 +183,60 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
                                                 FunctionAnalysisManager &AM) {
   unsigned Kind = F.getContext().getMDKindID(BlockCostKind);
   unsigned ByteKind = F.getContext().getMDKindID(ByteCostKind);
+  auto &TLI = AM.getResult<TargetLibraryAnalysis>(F);
   MapVector<BasicBlock *, AccumulatorCosts> Costs;
-  MapVector<Instruction *, AccumulatorCosts> ByteCosts;
+  SmallVector<std::tuple<Instruction *, ByteCall, AccumulatorCostTuples>>
+      ByteCosts;
   for (BasicBlock &BB : F) {
-    if (std::optional<AccumulatorCosts> BlockCosts =
-            readCosts(*BB.getTerminator(), BlockCostKind))
+    if (std::optional<AccumulatorCosts> BlockCosts = readBlockCosts(BB))
       Costs.insert({&BB, std::move(*BlockCosts)});
-    for (Instruction &I : BB)
-      if (std::optional<AccumulatorCosts> PerByte = readCosts(I, ByteCostKind))
-        ByteCosts.insert({&I, std::move(*PerByte)});
+    for (Instruction &I : BB) {
+      const MDNode *Node = I.getMetadata(ByteKind);
+      if (!Node)
+        continue;
+      auto *CB = dyn_cast<CallBase>(&I);
+      std::optional<ByteCall> Call = CB ? byteCall(*CB, TLI) : std::nullopt;
+      if (!Call) {
+        F.getContext().emitError(&I, Twine("!") + ByteCostKind +
+                                         " is only valid on memcpy, memmove, "
+                                         "memset, memcmp and bcmp calls");
+        continue;
+      }
+      std::optional<AccumulatorCostTuples> PerByte =
+          Call->MoveSourceDest
+              ? readCostTuples(*Node, I, ByteCostKind,
+                               {"forward cost", "backward cost"})
+              : readCostTuples(*Node, I, ByteCostKind, {"cost"});
+      if (PerByte)
+        ByteCosts.push_back({&I, *Call, std::move(*PerByte)});
+    }
   }
   if (Costs.empty() && ByteCosts.empty())
     return PreservedAnalyses::all();
 
-  auto &TLI = AM.getResult<TargetLibraryAnalysis>(F);
-  for (auto &[Call, PerByte] : ByteCosts) {
-    Call->setMetadata(ByteKind, nullptr);
-    auto *CB = dyn_cast<CallBase>(Call);
-    Value *Length = CB ? byteLength(*CB, TLI) : nullptr;
-    if (!Length) {
-      F.getContext().emitError(Call, Twine("!") + ByteCostKind +
-                                         " is only valid on memcpy, memmove, "
-                                         "memset, memcmp and bcmp calls");
+  for (Instruction &I : instructions(F))
+    I.setMetadata(ByteKind, nullptr);
+  auto &TTI = AM.getResult<TargetIRAnalysis>(F);
+  for (auto &[Call, Info, PerByte] : ByteCosts) {
+    auto IsZero = [](uint64_t Cost) { return !Cost; };
+    if (all_of(PerByte,
+               [&](const auto &Entry) { return all_of(Entry.second, IsZero); }))
       continue;
-    }
     IRBuilder<> B(Call);
-    Value *Bytes = B.CreateZExtOrTrunc(Length, B.getInt64Ty());
-    for (auto [Accumulator, Cost] : PerByte)
-      if (Cost)
-        addToAccumulator(Call, Accumulator,
-                         B.CreateMul(Bytes, B.getInt64(Cost)));
+    Value *Bytes = B.CreateZExtOrTrunc(Info.Length, B.getInt64Ty());
+    Value *Backward =
+        Info.MoveSourceDest
+            ? createMemMoveCopiesBackward(B, Info.MoveSourceDest->first,
+                                          Info.MoveSourceDest->second, TTI)
+            : nullptr;
+    for (auto &[Accumulator, Values] : PerByte) {
+      if (all_of(Values, IsZero))
+        continue;
+      Value *Cost = B.getInt64(Values[ForwardCost]);
+      if (Backward)
+        Cost = B.CreateSelect(Backward, B.getInt64(Values[BackwardCost]), Cost);
+      addToAccumulator(Call, Accumulator, B.CreateMul(Bytes, Cost));
+    }
   }
 
   auto &LI = AM.getResult<LoopAnalysis>(F);

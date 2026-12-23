@@ -22,6 +22,7 @@ namespace llvm {
 
 class AnyMemCpyInst;
 class ConstantInt;
+class IRBuilderBase;
 class Instruction;
 class MemCpyInst;
 class MemMoveInst;
@@ -57,6 +58,13 @@ LLVM_ABI void expandMemCpyAsLoop(MemCpyInst *MemCpy,
 
 /// Expand \p MemMove as a loop. \p MemMove is not deleted. Returns true if the
 /// memmove was lowered.
+/// Insert with \p Builder the condition under which expandMemMoveAsLoop copies
+/// from \p SrcAddr to \p DstAddr backwards. Returns nullptr when it expands
+/// the memmove as a forward copy only.
+LLVM_ABI Value *createMemMoveCopiesBackward(IRBuilderBase &Builder,
+                                            Value *SrcAddr, Value *DstAddr,
+                                            const TargetTransformInfo &TTI);
+
 LLVM_ABI bool expandMemMoveAsLoop(MemMoveInst *MemMove,
                                   const TargetTransformInfo &TTI);
 
