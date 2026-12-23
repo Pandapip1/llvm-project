@@ -6,9 +6,12 @@ set(LLVM_LINK_COMPONENTS
   Passes
   ProfileData
   Support
+  TargetParser
+  TransformUtils
 )
 
 add_llvm_unittest(InstrumentationTests
+  MeasurementByteLoopsTest.cpp
   MeasurementReachabilityTest.cpp
   MemProfUseTest.cpp
   PGOInstrumentationTest.cpp
