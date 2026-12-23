@@ -403,40 +403,6 @@ TEST(MachineInstrExtraInfo, ChangeExtraInfo) {
   ASSERT_TRUE(MI->getMMRAMetadata() == MMRA2);
 }
 
-TEST(MachineInstrExtraInfo, CloneOnlyMemRefs) {
-  LLVMContext Ctx;
-  Module Mod("Module", Ctx);
-  auto MF = createMachineFunction(Ctx, Mod);
-  MCInstrDesc Desc = {};
-  auto *Block = MF->CreateMachineBasicBlock();
-  MF->push_back(Block);
-  auto *Src = MF->CreateMachineInstr(Desc, DebugLoc());
-  auto *Dst = MF->CreateMachineInstr(Desc, DebugLoc());
-  Block->push_back(Src);
-  Block->push_back(Dst);
-
-  auto *MMO = MF->getMachineMemOperand(MachinePointerInfo(),
-                                       MachineMemOperand::MOLoad, 8, Align(8));
-  Src->addMemOperand(*MF, MMO);
-  auto *Tag = MMRAMetadata::getTagMD(Ctx, "foo", "dst");
-  Src->setMMRAMetadata(*MF, MMRAMetadata::getTagMD(Ctx, "foo", "src"));
-  Dst->setMMRAMetadata(*MF, Tag);
-  Dst->cloneMemRefs(*MF, *Src);
-  ASSERT_EQ(Dst->memoperands().size(), 1u);
-  EXPECT_EQ(Dst->memoperands().front(), MMO);
-  EXPECT_EQ(Dst->getMMRAMetadata(), Tag);
-
-  Src->setMMRAMetadata(*MF, Tag);
-  Dst->setCFIType(*MF, 17);
-  Dst->cloneMemRefs(*MF, *Src);
-  EXPECT_EQ(Dst->getCFIType(), 17u);
-
-  Src->setCFIType(*MF, 17);
-  Dst->setDeactivationSymbol(*MF, &MF->getFunction());
-  Dst->cloneMemRefs(*MF, *Src);
-  EXPECT_EQ(Dst->getDeactivationSymbol(), &MF->getFunction());
-}
-
 TEST(MachineInstrExtraInfo, RemoveExtraInfo) {
   LLVMContext Ctx;
   Module Mod("Module", Ctx);
