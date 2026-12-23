@@ -3624,6 +3624,18 @@ void AssemblyWriter::printFunctionSummary(const FunctionSummary *FS) {
     Out << ")";
   }
 
+  if (const auto &Signature = FS->signatureTypes()) {
+    Out << ", signature: (function: " << Signature->Function;
+    if (!Signature->IndirectCalls.empty()) {
+      Out << ", indirectCalls: (";
+      ListSeparator SFS;
+      for (uint64_t Id : Signature->IndirectCalls)
+        Out << SFS << Id;
+      Out << ")";
+    }
+    Out << ")";
+  }
+
   auto PrintRange = [&](const ConstantRange &Range) {
     Out << "[" << Range.getSignedMin() << ", " << Range.getSignedMax() << "]";
   };

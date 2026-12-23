@@ -10184,6 +10184,7 @@ bool LLParser::parseFunctionSummary(std::string Name, GlobalValue::GUID GUID,
   SmallVector<FunctionSummary::EdgeTy, 0> Calls;
   FunctionSummary::TypeIdInfo TypeIdInfo;
   std::vector<FunctionSummary::ParamAccess> ParamAccesses;
+  std::optional<FunctionSummary::SignatureTypes> Signature;
   SmallVector<ValueInfo, 0> Refs;
   std::vector<CallsiteInfo> Callsites;
   std::vector<AllocInfo> Allocs;
@@ -10221,6 +10222,10 @@ bool LLParser::parseFunctionSummary(std::string Name, GlobalValue::GUID GUID,
       if (parseOptionalParamAccesses(ParamAccesses))
         return true;
       break;
+    case lltok::kw_signature:
+      if (parseOptionalSignatureTypes(Signature))
+        return true;
+      break;
     case lltok::kw_allocs:
       if (parseOptionalAllocs(Allocs))
         return true;
@@ -10246,6 +10251,8 @@ bool LLParser::parseFunctionSummary(std::string Name, GlobalValue::GUID GUID,
       std::move(TypeIdInfo.TypeCheckedLoadConstVCalls),
       std::move(ParamAccesses), std::move(Callsites), std::move(Allocs));
 
+  if (Signature)
+    FS->setSignatureTypes(std::move(*Signature));
   FS->setModulePath(ModulePath);
 
   return addGlobalValueToIndex(Name, GUID,
@@ -10732,6 +10739,40 @@ bool LLParser::parseParamAccess(FunctionSummary::ParamAccess &Param,
   if (parseToken(lltok::rparen, "expected ')' here"))
     return true;
 
+  return false;
+}
+
+bool LLParser::parseOptionalSignatureTypes(
+    std::optional<FunctionSummary::SignatureTypes> &Signature) {
+  assert(Lex.getKind() == lltok::kw_signature);
+  Lex.Lex();
+
+  FunctionSummary::SignatureTypes Types;
+  if (parseToken(lltok::colon, "expected ':' here") ||
+      parseToken(lltok::lparen, "expected '(' here") ||
+      parseToken(lltok::kw_function, "expected 'function' here") ||
+      parseToken(lltok::colon, "expected ':' here") ||
+      parseUInt64(Types.Function))
+    return true;
+
+  if (EatIfPresent(lltok::comma)) {
+    if (parseToken(lltok::kw_indirectCalls, "expected 'indirectCalls' here") ||
+        parseToken(lltok::colon, "expected ':' here") ||
+        parseToken(lltok::lparen, "expected '(' here"))
+      return true;
+    do {
+      uint64_t Id;
+      if (parseUInt64(Id))
+        return true;
+      Types.IndirectCalls.push_back(Id);
+    } while (EatIfPresent(lltok::comma));
+    if (parseToken(lltok::rparen, "expected ')' here"))
+      return true;
+  }
+
+  if (parseToken(lltok::rparen, "expected ')' here"))
+    return true;
+  Signature = std::move(Types);
   return false;
 }
 

@@ -976,6 +976,13 @@ public:
         : ParamNo(ParamNo), Use(Use) {}
   };
 
+  struct SignatureTypes {
+    uint64_t Function = 0;
+    std::vector<uint64_t> IndirectCalls;
+  };
+
+  LLVM_ABI static uint64_t signatureTypeId(const FunctionType *Ty);
+
   /// Create an empty FunctionSummary (with specified call edges).
   /// Used to represent external nodes and the dummy root node.
   static FunctionSummary
@@ -1037,6 +1044,8 @@ private:
   /// copy of a symbol when creating the combined index during LTO.
   using AllocsTy = std::vector<AllocInfo>;
   std::unique_ptr<AllocsTy> Allocs;
+
+  std::optional<SignatureTypes> Signature;
 
 public:
   FunctionSummary(GVFlags Flags, unsigned NumInsts, FFlags FunFlags,
@@ -1152,6 +1161,12 @@ public:
     else
       ParamAccesses = std::make_unique<ParamAccessesTy>(std::move(NewParams));
   }
+
+  const std::optional<SignatureTypes> &signatureTypes() const {
+    return Signature;
+  }
+
+  void setSignatureTypes(SignatureTypes Types) { Signature = std::move(Types); }
 
   /// Add a type test to the summary. This is used by WholeProgramDevirt if we
   /// were unable to devirtualize a checked call.
