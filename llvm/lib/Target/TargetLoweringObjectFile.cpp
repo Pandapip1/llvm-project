@@ -146,12 +146,6 @@ void TargetLoweringObjectFile::emitPersonalityValue(
     MCStreamer &Streamer, const DataLayout &, const MCSymbol *Sym,
     const MachineModuleInfo *MMI) const {}
 
-void TargetLoweringObjectFile::emitBBAddrMapAddress(MCStreamer &Streamer,
-                                                    const MCSymbol *Symbol,
-                                                    unsigned Size) const {
-  Streamer.emitSymbolValue(Symbol, Size);
-}
-
 void TargetLoweringObjectFile::emitCGProfileMetadata(MCStreamer &Streamer,
                                                      Module &M) const {
   MCContext &C = getContext();

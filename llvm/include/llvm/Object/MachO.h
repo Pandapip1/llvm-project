@@ -22,7 +22,6 @@
 #include "llvm/ADT/iterator_range.h"
 #include "llvm/BinaryFormat/MachO.h"
 #include "llvm/BinaryFormat/Swift.h"
-#include "llvm/Object/BBAddrMap.h"
 #include "llvm/Object/Binary.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Object/SymbolicFile.h"
@@ -760,9 +759,6 @@ public:
   static Triple getHostArch();
 
   bool isRelocatableObject() const override;
-
-  Expected<std::vector<BBAddrMap>>
-  readBBAddrMap(std::vector<PGOAnalysisMap> *PGOAnalyses = nullptr) const;
 
   StringRef mapDebugSectionName(StringRef Name) const override;
 

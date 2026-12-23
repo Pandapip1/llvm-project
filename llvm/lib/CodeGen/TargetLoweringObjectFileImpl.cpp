@@ -1323,13 +1323,6 @@ MCSection *TargetLoweringObjectFileMachO::getStaticDtorSection(
   // context.
 }
 
-void TargetLoweringObjectFileMachO::emitBBAddrMapAddress(
-    MCStreamer &Streamer, const MCSymbol *Symbol, unsigned Size) const {
-  MCSymbol *Field = getContext().createTempSymbol();
-  Streamer.emitLabel(Field);
-  Streamer.emitAbsoluteSymbolDiff(Symbol, Field, Size);
-}
-
 void TargetLoweringObjectFileMachO::emitModuleMetadata(MCStreamer &Streamer,
                                                        Module &M) const {
   // Emit the linker options if present.

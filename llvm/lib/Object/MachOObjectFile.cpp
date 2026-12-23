@@ -12,7 +12,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/ADT/ArrayRef.h"
-#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -5377,122 +5376,6 @@ void MachOObjectFile::ReadULEB128s(uint64_t Index,
   }
 }
 
-namespace {
-class MachOBBAddrMapExtractor final : public AddressExtractor {
-  uint64_t Base;
-  unsigned Width;
-  DenseMap<uint64_t, uint64_t> Adjustments;
-  bool Relocatable;
-
-public:
-  MachOBBAddrMapExtractor(const DataExtractor &Data, unsigned Width, uint64_t Base, bool Relocatable)
-      : AddressExtractor(Data, Width), Base(Base), Width(Width), Relocatable(Relocatable) {}
-
-  Error checkConsumed() const {
-    if (!Adjustments.empty())
-      return malformedError("BB address map relocation outside an address field");
-    return Error::success();
-  }
-
-  Error readRelocations(const MachOObjectFile &Obj, SectionRef Sec) {
-    auto isField = [&](MachO::any_relocation_info RE) {
-      return !Obj.getAnyRelocationPCRel(RE) &&
-             (1u << Obj.getAnyRelocationLength(RE)) == Width;
-    };
-    auto getAddress = [&](RelocationRef R) -> Expected<uint64_t> {
-      auto RE = Obj.getRelocation(R.getRawDataRefImpl());
-      if (Obj.isRelocationScattered(RE) || !Obj.getPlainRelocationExternal(RE) ||
-          Obj.getPlainRelocationSymbolNum(RE) >= Obj.getSymtabLoadCommand().nsyms)
-        return malformedError("invalid BB address map relocation symbol");
-      return R.getSymbol()->getAddress();
-    };
-    for (auto I = Sec.relocation_begin(), E = Sec.relocation_end(); I != E; ++I) {
-      auto RE = Obj.getRelocation(I->getRawDataRefImpl());
-      if (!Obj.isMachOPairedReloc(I->getType(), Obj.getArch()) ||
-          !isField(RE))
-        return malformedError("invalid BB address map difference relocation");
-      uint64_t Offset = I->getOffset();
-      RelocationRef Sub = *I;
-      if (++I == E)
-        return malformedError("incomplete BB address map relocation pair");
-      auto Pair = Obj.getRelocation(I->getRawDataRefImpl());
-      if (!isField(Pair))
-        return malformedError("invalid BB address map relocation pair");
-      uint64_t Adjustment = 0;
-      if (Obj.isRelocationScattered(RE)) {
-        bool IsX86 = Obj.getArch() == Triple::x86;
-        unsigned Local = IsX86 ? MachO::GENERIC_RELOC_LOCAL_SECTDIFF
-                               : MachO::ARM_RELOC_LOCAL_SECTDIFF;
-        if ((!IsX86 && Obj.getArch() != Triple::arm && Obj.getArch() != Triple::thumb) ||
-            (Sub.getType() != MachO::GENERIC_RELOC_SECTDIFF && Sub.getType() != Local) ||
-            !Obj.isRelocationScattered(Pair) || I->getType() != MachO::GENERIC_RELOC_PAIR)
-          return malformedError("expected a BB address map section difference pair");
-      } else {
-        if (Obj.getArch() == Triple::x86 || Obj.getArch() == Triple::arm ||
-            Obj.getArch() == Triple::thumb || I->getOffset() != Offset ||
-            I->getType() != MachO::GENERIC_RELOC_VANILLA)
-          return malformedError("expected an unsigned BB address map relocation");
-        Expected<uint64_t> From = getAddress(Sub);
-        if (!From)
-          return From.takeError();
-        Expected<uint64_t> To = getAddress(*I);
-        if (!To)
-          return To.takeError();
-        Adjustment = *To - *From;
-      }
-      if (!Adjustments.try_emplace(Offset, Adjustment).second)
-        return malformedError("duplicate BB address map relocation");
-    }
-    return Error::success();
-  }
-
-  Expected<uint64_t> extractAddress(DataExtractor::Cursor &Cur) override {
-    uint64_t Offset = Cur.tell();
-    Expected<uint64_t> Value = AddressExtractor::extractAddress(Cur);
-    if (!Value)
-      return Value.takeError();
-    uint64_t Address = Base + Offset + *Value;
-    if (Relocatable) {
-      auto It = Adjustments.find(Offset);
-      if (It == Adjustments.end())
-        return malformedError("missing BB address map relocation at offset " + Twine(Offset));
-      Address += It->second;
-      Adjustments.erase(It);
-    }
-    return Width == 4 ? uint32_t(Address) : Address;
-  }
-};
-}
-
-Expected<std::vector<BBAddrMap>> MachOObjectFile::readBBAddrMap(
-    std::vector<PGOAnalysisMap> *PGOAnalyses) const {
-  std::vector<BBAddrMap> Maps;
-  for (SectionRef Sec : sections()) {
-    if (getSectionFinalSegmentName(Sec.getRawDataRefImpl()) != MachO::BBAddrMapSegment)
-      continue;
-    Expected<StringRef> Name = Sec.getName();
-    if (!Name)
-      return Name.takeError();
-    if (*Name != MachO::BBAddrMapSection)
-      continue;
-    Expected<StringRef> Contents = Sec.getContents();
-    if (!Contents)
-      return Contents.takeError();
-    DataExtractor Data(*Contents, isLittleEndian());
-    MachOBBAddrMapExtractor Extractor(Data, getArch() == Triple::aarch64_32 ? 4 : getBytesInAddress(), Sec.getAddress(), isRelocatableObject());
-    if (isRelocatableObject())
-      if (Error Err = Extractor.readRelocations(*this, Sec))
-        return std::move(Err);
-    auto Decoded = decodeBBAddrMapPayload(Extractor, PGOAnalyses);
-    if (!Decoded)
-      return Decoded.takeError();
-    if (Error Err = Extractor.checkConsumed())
-      return std::move(Err);
-    llvm::append_range(Maps, std::move(*Decoded));
-  }
-  return Maps;
-}
-
 bool MachOObjectFile::isRelocatableObject() const {
   return getHeader().filetype == MachO::MH_OBJECT;
 }
@@ -5599,10 +5482,7 @@ bool MachOObjectFile::isMachOPairedReloc(uint64_t RelocType, uint64_t Arch) {
            RelocType == MachO::ARM_RELOC_HALF ||
            RelocType == MachO::ARM_RELOC_HALF_SECTDIFF;
   case Triple::aarch64:
-  case Triple::aarch64_32:
     return RelocType == MachO::ARM64_RELOC_SUBTRACTOR;
-  case Triple::riscv64:
-    return RelocType == MachO::RISCV_RELOC_SUBTRACTOR;
   default:
     return false;
   }

@@ -23,8 +23,6 @@
 namespace llvm {
 namespace object {
 class Archive;
-struct BBAddrMap;
-struct PGOAnalysisMap;
 class COFFImportFile;
 class ObjectFile;
 class XCOFFObjectFile;
@@ -117,10 +115,6 @@ public:
     return true;
   }
 
-  // If PrettyPGOAnalysis is true, prints BFI as relative frequency and BPI as
-  // percentage. Otherwise raw values are displayed.
-  virtual void printBBAddrMaps(bool PrettyPGOAnalysis) {}
-
   // Only implemented for ELF at this time.
   virtual void printDependentLibs() {}
   virtual void printDynamicRelocations() { }
@@ -136,6 +130,9 @@ public:
   virtual void printHashHistograms() {}
   virtual void printCGProfile() {}
   virtual void printCallGraphInfo() {}
+  // If PrettyPGOAnalysis is true, prints BFI as relative frequency and BPI as
+  // percentage. Otherwise raw values are displayed.
+  virtual void printBBAddrMaps(bool PrettyPGOAnalysis) {}
   virtual void printAddrsig() {}
   virtual void printNotes() {}
   virtual void printELFLinkerOptions() {}
@@ -195,8 +192,6 @@ public:
   void printOffloading(const object::ObjectFile &Obj);
 
 protected:
-  void printBBAddrMap(const object::BBAddrMap &AM, const object::PGOAnalysisMap &PAM,
-                      bool PrettyPGOAnalysis);
   ScopedPrinter &W;
 
   static std::vector<object::SectionRef>

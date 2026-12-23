@@ -13,7 +13,6 @@
 #include "ObjDumper.h"
 #include "StackMapPrinter.h"
 #include "llvm-readobj.h"
-#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Object/MachO.h"
@@ -36,7 +35,6 @@ public:
   void printRelocations() override;
   void printUnwindInfo() override;
   void printStackMap() const override;
-  void printBBAddrMaps(bool PrettyPGOAnalysis) override;
   void printCGProfile() override;
 
   void printNeededLibraries() override;
@@ -743,36 +741,6 @@ void MachODumper::printSymbol(const SymbolRef &Symbol, ScopedPrinter &W) {
 
 void MachODumper::printUnwindInfo() {
   W.startLine() << "UnwindInfo not implemented.\n";
-}
-
-void MachODumper::printBBAddrMaps(bool PrettyPGOAnalysis) {
-  std::vector<PGOAnalysisMap> PGOAnalyses;
-  auto Maps = Obj->readBBAddrMap(&PGOAnalyses);
-  if (!Maps) {
-    reportUniqueWarning(Maps.takeError());
-    return;
-  }
-  if (Maps->empty())
-    return;
-  DenseMap<uint64_t, StringRef> Names;
-  for (SymbolRef Sym : Obj->symbols()) {
-    if (unwrapOrError(Obj->getFileName(), Sym.getType()) != SymbolRef::ST_Function)
-      continue;
-    uint64_t Address = unwrapOrError(Obj->getFileName(), Sym.getAddress());
-    if (unwrapOrError(Obj->getFileName(), Sym.getFlags()) & SymbolRef::SF_Global)
-      Names[Address] = getSymbolName(Sym);
-    else
-      Names.try_emplace(Address, getSymbolName(Sym));
-  }
-  ListScope L(W, "BBAddrMap");
-  for (const auto &[AM, PAM] : zip_equal(*Maps, PGOAnalyses)) {
-    DictScope D(W, "Function");
-    W.printHex("At", AM.getFunctionAddress());
-    auto It = Names.find(AM.getFunctionAddress());
-    if (It != Names.end())
-      W.printString("Name", It->second);
-    printBBAddrMap(AM, PAM, PrettyPGOAnalysis);
-  }
 }
 
 void MachODumper::printStackMap() const {

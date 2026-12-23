@@ -1521,8 +1521,6 @@ void AsmPrinter::emitBBAddrMapSection(const MachineFunction &MF) {
 
   OutStreamer->pushSection();
   OutStreamer->switchSection(BBAddrMapSection);
-  if (MAI.hasSubsectionsViaSymbols())
-    OutStreamer->emitLabel(OutContext.createLinkerPrivateTempSymbol());
   OutStreamer->AddComment("version");
   uint8_t BBAddrMapVersion = OutStreamer->getContext().getBBAddrMapVersion();
   OutStreamer->emitInt8(BBAddrMapVersion);
@@ -1540,8 +1538,7 @@ void AsmPrinter::emitBBAddrMapSection(const MachineFunction &MF) {
   const MCSymbol *PrevMBBEndSymbol = nullptr;
   if (!Features.MultiBBRange) {
     OutStreamer->AddComment("function address");
-    getObjFileLowering().emitBBAddrMapAddress(
-        *OutStreamer, FunctionSymbol, getPointerSize());
+    OutStreamer->emitSymbolValue(FunctionSymbol, getPointerSize());
     OutStreamer->AddComment("number of basic blocks");
     OutStreamer->emitULEB128IntValue(MF.size());
     PrevMBBEndSymbol = FunctionSymbol;
@@ -1565,8 +1562,7 @@ void AsmPrinter::emitBBAddrMapSection(const MachineFunction &MF) {
         Features.MultiBBRange && (MBB.isBeginSection() || MBB.isEntryBlock());
     if (IsBeginSection) {
       OutStreamer->AddComment("base address");
-      getObjFileLowering().emitBBAddrMapAddress(
-          *OutStreamer, MBBSymbol, getPointerSize());
+      OutStreamer->emitSymbolValue(MBBSymbol, getPointerSize());
       OutStreamer->AddComment("number of basic blocks");
       OutStreamer->emitULEB128IntValue(MBBSectionNumBlocks[MBB.getSectionID()]);
       PrevMBBEndSymbol = MBBSymbol;

@@ -90,9 +90,6 @@ public:
   /// Emit the module-level metadata that the platform cares about.
   virtual void emitModuleMetadata(MCStreamer &Streamer, Module &M) const {}
 
-  virtual void emitBBAddrMapAddress(MCStreamer &Streamer, const MCSymbol *Symbol,
-                                    unsigned Size) const;
-
   /// Emit Call Graph Profile metadata.
   void emitCGProfileMetadata(MCStreamer &Streamer, Module &M) const;
 
