@@ -13,10 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/MCA/Support.h"
-#include "llvm/ADT/MapVector.h"
 #include "llvm/MC/MCSchedule.h"
-#include "llvm/MCA/Instruction.h"
-#include "llvm/Support/CheckedArithmetic.h"
 #include "llvm/Support/Debug.h"
 #include <numeric>
 
@@ -83,42 +80,6 @@ void dumpProcResourceMasks(const MCSchedModel &SM, ArrayRef<uint64_t> Masks) {
   }
 }
 #endif
-
-BlockResourceUsage::BlockResourceUsage(const MCSchedModel &SM)
-    : ProcResourceUsage(SM.getNumProcResourceKinds(), 0),
-      Masks(SM.getNumProcResourceKinds()),
-      ResIdx2ProcResID(SM.getNumProcResourceKinds(), 0) {
-  if (ProcResourceUsage.empty())
-    return;
-  computeProcResourceMasks(SM, Masks);
-  for (unsigned I = 1, E = SM.getNumProcResourceKinds(); I < E; ++I)
-    ResIdx2ProcResID[getResourceStateIndex(Masks[I])] = I;
-}
-
-Error BlockResourceUsage::add(const InstrDesc &Desc) {
-  auto Total = checkedAddUnsigned(NumMicroOps, Desc.NumMicroOps);
-  if (!Total)
-    return createStringError("block micro-op count exceeds the model range");
-  SmallMapVector<unsigned, unsigned, 4> Pending;
-  for (const auto &[Mask, Usage] : Desc.Resources) {
-    if (!Usage.size())
-      continue;
-    if (!Mask || getResourceStateIndex(Mask) >= ResIdx2ProcResID.size())
-      return createStringError("instruction resource not present in model");
-    unsigned ProcResID = ResIdx2ProcResID[getResourceStateIndex(Mask)];
-    if (!ProcResID || Masks[ProcResID] != Mask)
-      return createStringError("unmapped processor resource");
-    auto It = Pending.try_emplace(ProcResID, ProcResourceUsage[ProcResID]).first;
-    auto Cycles = checkedAddUnsigned(It->second, Usage.size());
-    if (!Cycles)
-      return createStringError("block resource cycles exceed the model range");
-    It->second = *Cycles;
-  }
-  NumMicroOps = *Total;
-  for (const auto &[ID, Cycles] : Pending)
-    ProcResourceUsage[ID] = Cycles;
-  return Error::success();
-}
 
 double computeBlockRThroughput(const MCSchedModel &SM, unsigned DispatchWidth,
                                unsigned NumMicroOps,

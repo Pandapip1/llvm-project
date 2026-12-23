@@ -108,21 +108,6 @@ inline unsigned getResourceStateIndex(uint64_t Mask) {
   return llvm::Log2_64(Mask);
 }
 
-struct InstrDesc;
-
-class BlockResourceUsage {
-  unsigned NumMicroOps = 0;
-  SmallVector<unsigned, 8> ProcResourceUsage;
-  SmallVector<uint64_t, 8> Masks;
-  SmallVector<unsigned, 8> ResIdx2ProcResID;
-
-public:
-  LLVM_ABI explicit BlockResourceUsage(const MCSchedModel &SM);
-  LLVM_ABI Error add(const InstrDesc &Desc);
-  unsigned getNumMicroOps() const { return NumMicroOps; }
-  ArrayRef<unsigned> getResourceCycles() const { return ProcResourceUsage; }
-};
-
 /// Compute the reciprocal block throughput from a set of processor resource
 /// cycles. The reciprocal block throughput is computed as the MAX between:
 ///  - NumMicroOps / DispatchWidth

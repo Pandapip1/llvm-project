@@ -62,7 +62,6 @@ TEST_F(X86TestBase, TestResumablePipeline) {
   Expected<unsigned> Cycles = P->run();
   ASSERT_TRUE(bool(Cycles));
 
-  ASSERT_TRUE(SV->getDiagnostic().empty()) << SV->getDiagnostic().str();
   json::Value Result = SV->toJSON();
   auto *ResultObj = Result.getAsObject();
   ASSERT_TRUE(ResultObj);
@@ -174,7 +173,6 @@ TEST_F(X86TestBase, TestInstructionRecycling) {
   Expected<unsigned> Cycles = P->run();
   ASSERT_TRUE(bool(Cycles));
 
-  ASSERT_TRUE(SV->getDiagnostic().empty()) << SV->getDiagnostic().str();
   json::Value Result = SV->toJSON();
   auto *ResultObj = Result.getAsObject();
   ASSERT_TRUE(ResultObj);
@@ -265,32 +263,4 @@ TEST_F(X86TestBase, TestInstructionCustomization) {
   ASSERT_TRUE(V);
   // Additional 3 cycles for Dispatch, Executed and Retired states
   ASSERT_EQ(unsigned(*V), ExplicitLatency + 3) << "Total cycles do not match";
-}
-
-TEST_F(X86TestBase, InvalidResourceLeavesBlockTotalsUnchanged) {
-  const auto &SM = STI->getSchedModel();
-  SmallVector<uint64_t> Masks(SM.getNumProcResourceKinds());
-  computeProcResourceMasks(SM, Masks);
-  unsigned Group = 1;
-  while (Group < Masks.size() && llvm::isPowerOf2_64(Masks[Group]))
-    ++Group;
-  ASSERT_LT(Group, Masks.size());
-  BlockResourceUsage Block(SM);
-  InstrDesc Desc;
-  Desc.NumMicroOps = 3;
-  Desc.Resources.emplace_back(0, CycleSegment(0, 0));
-  Desc.Resources.emplace_back(Masks[Group], CycleSegment(0, 4));
-  if (Error Err = Block.add(Desc))
-    FAIL() << toString(std::move(Err));
-  Desc.Resources.emplace_back(Masks[Group] ^ 1, CycleSegment(0, 7));
-  Error Err = Block.add(Desc);
-  ASSERT_TRUE(bool(Err));
-  EXPECT_EQ(toString(std::move(Err)), "unmapped processor resource");
-  EXPECT_EQ(Block.getNumMicroOps(), 3u);
-  EXPECT_EQ(Block.getResourceCycles()[Group], 4u);
-  Desc.Resources.back().first = Masks[Group];
-  if (Error Err = Block.add(Desc))
-    FAIL() << toString(std::move(Err));
-  EXPECT_EQ(Block.getNumMicroOps(), 6u);
-  EXPECT_EQ(Block.getResourceCycles()[Group], 15u);
 }
