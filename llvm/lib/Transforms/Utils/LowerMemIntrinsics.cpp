@@ -640,6 +640,24 @@ tryInsertCastToCommonAddrSpace(IRBuilderBase &B, Value *Addr1, Value *Addr2,
   return {ResAddr1, ResAddr2};
 }
 
+static Value *createMemMoveCompare(IRBuilderBase &B, Value *SrcAddr,
+                                   Value *DstAddr,
+                                   const TargetTransformInfo &TTI) {
+  auto [CmpSrcAddr, CmpDstAddr] =
+      tryInsertCastToCommonAddrSpace(B, SrcAddr, DstAddr, TTI);
+  return B.CreateICmpULT(CmpSrcAddr, CmpDstAddr, "compare_src_dst");
+}
+
+Value *llvm::createMemMoveCopiesBackward(IRBuilderBase &B, Value *SrcAddr,
+                                         Value *DstAddr,
+                                         const TargetTransformInfo &TTI) {
+  unsigned SrcAS = SrcAddr->getType()->getPointerAddressSpace();
+  unsigned DstAS = DstAddr->getType()->getPointerAddressSpace();
+  if (SrcAS != DstAS && !TTI.addrspacesMayAlias(SrcAS, DstAS))
+    return nullptr;
+  return createMemMoveCompare(B, SrcAddr, DstAddr, TTI);
+}
+
 // Lower memmove to IR. memmove is required to correctly copy overlapping memory
 // regions; therefore, it has to check the relative positions of the source and
 // destination pointers and choose the copy direction accordingly.
@@ -727,10 +745,7 @@ static void createMemMoveLoopUnknownSize(Instruction *InsertBefore,
   // If the pointers are in different address spaces, they need to be converted
   // to a compatible one. Cases where memory ranges in the different address
   // spaces cannot overlap are lowered as memcpy and not handled here.
-  auto [CmpSrcAddr, CmpDstAddr] =
-      tryInsertCastToCommonAddrSpace(PLBuilder, SrcAddr, DstAddr, TTI);
-  Value *PtrCompare =
-      PLBuilder.CreateICmpULT(CmpSrcAddr, CmpDstAddr, "compare_src_dst");
+  Value *PtrCompare = createMemMoveCompare(PLBuilder, SrcAddr, DstAddr, TTI);
   Instruction *ThenTerm, *ElseTerm;
   SplitBlockAndInsertIfThenElse(PtrCompare, InsertBefore->getIterator(),
                                 &ThenTerm, &ElseTerm);
@@ -971,10 +986,7 @@ static void createMemMoveLoopKnownSize(Instruction *InsertBefore,
   IRBuilder<> PLBuilder(InsertBefore);
   PLBuilder.SetCurrentDebugLocation(DbgLoc);
 
-  auto [CmpSrcAddr, CmpDstAddr] =
-      tryInsertCastToCommonAddrSpace(PLBuilder, SrcAddr, DstAddr, TTI);
-  Value *PtrCompare =
-      PLBuilder.CreateICmpULT(CmpSrcAddr, CmpDstAddr, "compare_src_dst");
+  Value *PtrCompare = createMemMoveCompare(PLBuilder, SrcAddr, DstAddr, TTI);
   Instruction *ThenTerm, *ElseTerm;
   SplitBlockAndInsertIfThenElse(PtrCompare, InsertBefore->getIterator(),
                                 &ThenTerm, &ElseTerm);

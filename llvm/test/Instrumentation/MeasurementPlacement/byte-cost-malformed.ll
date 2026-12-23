@@ -16,7 +16,15 @@ define void @odd(ptr %d, ptr %s, i64 %n) {
   ret void
 }
 
+; CHECK: error: !measurement.byte_cost must be !{ptr <64-bit accumulator>, i64 <forward cost>, i64 <backward cost>, ...} with each accumulator at most once
+define void @move_one_cost(ptr %d, ptr %s, i64 %n) {
+  call void @llvm.memmove.p0.p0.i64(ptr %d, ptr %s, i64 %n, i1 false), !measurement.byte_cost !2
+  ret void
+}
+
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 
 !0 = !{ptr @acc, i64 1}
 !1 = !{ptr @acc}
+!2 = !{ptr @acc, i64 1}
