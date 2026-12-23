@@ -11,11 +11,13 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/ScalarEvolution.h"
+#include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/Transforms/Utils/ScalarEvolutionExpander.h"
 
@@ -24,6 +26,9 @@ using namespace llvm;
 namespace {
 
 constexpr StringLiteral BlockCostKind = "measurement.block_cost";
+constexpr StringLiteral ByteCostKind = "measurement.byte_cost";
+
+enum LibcLengthOperand : unsigned { LibcLengthOperandNo = 2 };
 
 enum BlockCostOperand : unsigned { AccumulatorOperand, CostOperand, NumOperands };
 
@@ -35,19 +40,18 @@ struct LoopAdd {
   const SCEV *Amount;
 };
 
-std::optional<AccumulatorCosts> readBlockCosts(const BasicBlock &BB,
-                                               unsigned Kind) {
-  const Instruction *Term = BB.getTerminator();
-  const MDNode *Node = Term->getMetadata(Kind);
+std::optional<AccumulatorCosts> readCosts(const Instruction &I,
+                                          StringRef KindName) {
+  const MDNode *Node = I.getMetadata(KindName);
   if (!Node)
     return std::nullopt;
-  const DataLayout &DL = BB.getDataLayout();
-  Type *I64 = Type::getInt64Ty(BB.getContext());
+  const DataLayout &DL = I.getDataLayout();
+  Type *I64 = Type::getInt64Ty(I.getContext());
   auto Malformed = [&] {
-    BB.getContext().emitError(
-        Term, Twine("!") + BlockCostKind +
-                  " must be !{ptr <64-bit accumulator>, i64 <cost>, ...} "
-                  "with each accumulator at most once");
+    I.getContext().emitError(
+        &I, Twine("!") + KindName +
+                " must be !{ptr <64-bit accumulator>, i64 <cost>, ...} "
+                "with each accumulator at most once");
     return std::nullopt;
   };
   unsigned Count = Node->getNumOperands();
@@ -98,6 +102,18 @@ const SCEV *singlePathTrips(const Loop &L, ScalarEvolution &SE,
   return Trips;
 }
 
+Value *byteLength(CallBase &Call, const TargetLibraryInfo &TLI) {
+  if (auto *Mem = dyn_cast<MemIntrinsic>(&Call))
+    return Mem->getLength();
+  LibFunc Func;
+  if (TLI.getLibFunc(Call, Func) &&
+      is_contained({LibFunc_memcpy, LibFunc_memmove, LibFunc_memset,
+                    LibFunc_memcmp, LibFunc_bcmp},
+                   Func))
+    return Call.getArgOperand(LibcLengthOperandNo);
+  return nullptr;
+}
+
 void addToAccumulator(Instruction *InsertPt, GlobalVariable *Accumulator,
                       Value *Amount) {
   IRBuilder<> B(InsertPt);
@@ -115,12 +131,38 @@ void addToAccumulator(Instruction *InsertPt, GlobalVariable *Accumulator,
 PreservedAnalyses MeasurementPlacementPass::run(Function &F,
                                                 FunctionAnalysisManager &AM) {
   unsigned Kind = F.getContext().getMDKindID(BlockCostKind);
+  unsigned ByteKind = F.getContext().getMDKindID(ByteCostKind);
   MapVector<BasicBlock *, AccumulatorCosts> Costs;
-  for (BasicBlock &BB : F)
-    if (std::optional<AccumulatorCosts> BlockCosts = readBlockCosts(BB, Kind))
+  MapVector<Instruction *, AccumulatorCosts> ByteCosts;
+  for (BasicBlock &BB : F) {
+    if (std::optional<AccumulatorCosts> BlockCosts =
+            readCosts(*BB.getTerminator(), BlockCostKind))
       Costs.insert({&BB, std::move(*BlockCosts)});
-  if (Costs.empty())
+    for (Instruction &I : BB)
+      if (std::optional<AccumulatorCosts> PerByte = readCosts(I, ByteCostKind))
+        ByteCosts.insert({&I, std::move(*PerByte)});
+  }
+  if (Costs.empty() && ByteCosts.empty())
     return PreservedAnalyses::all();
+
+  auto &TLI = AM.getResult<TargetLibraryAnalysis>(F);
+  for (auto &[Call, PerByte] : ByteCosts) {
+    Call->setMetadata(ByteKind, nullptr);
+    auto *CB = dyn_cast<CallBase>(Call);
+    Value *Length = CB ? byteLength(*CB, TLI) : nullptr;
+    if (!Length) {
+      F.getContext().emitError(Call, Twine("!") + ByteCostKind +
+                                         " is only valid on memcpy, memmove, "
+                                         "memset, memcmp and bcmp calls");
+      continue;
+    }
+    IRBuilder<> B(Call);
+    Value *Bytes = B.CreateZExtOrTrunc(Length, B.getInt64Ty());
+    for (auto [Accumulator, Cost] : PerByte)
+      if (Cost)
+        addToAccumulator(Call, Accumulator,
+                         B.CreateMul(Bytes, B.getInt64(Cost)));
+  }
 
   auto &LI = AM.getResult<LoopAnalysis>(F);
   auto &SE = AM.getResult<ScalarEvolutionAnalysis>(F);
