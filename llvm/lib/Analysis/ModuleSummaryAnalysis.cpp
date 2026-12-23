@@ -762,6 +762,16 @@ static void computeFunctionSummary(
       TypeCheckedLoadConstVCalls.takeVector(), std::move(ParamAccesses),
       std::move(Callsites), std::move(Allocs));
   FuncSummary->setSignatureTypes(std::move(Signature));
+  if (Attribute Root =
+          F.getFnAttribute(FunctionSummary::MeasurementRootAttribute);
+      Root.isValid()) {
+    SmallVector<StringRef> Accumulators;
+    Root.getValueAsString().split(Accumulators, ',', -1, false);
+    std::vector<GlobalValue::GUID> GUIDs;
+    for (StringRef Accumulator : Accumulators)
+      GUIDs.push_back(GlobalValue::getGUIDAssumingExternalLinkage(Accumulator));
+    FuncSummary->setMeasurementRoots(std::move(GUIDs));
+  }
   if (NonRenamableLocal)
     CantBePromoted.insert(F.getGUID());
   Index.addGlobalValueSummary(F, std::move(FuncSummary));

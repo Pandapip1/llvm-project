@@ -10185,6 +10185,7 @@ bool LLParser::parseFunctionSummary(std::string Name, GlobalValue::GUID GUID,
   FunctionSummary::TypeIdInfo TypeIdInfo;
   std::vector<FunctionSummary::ParamAccess> ParamAccesses;
   std::optional<FunctionSummary::SignatureTypes> Signature;
+  std::vector<GlobalValue::GUID> MeasurementRoots;
   SmallVector<ValueInfo, 0> Refs;
   std::vector<CallsiteInfo> Callsites;
   std::vector<AllocInfo> Allocs;
@@ -10226,6 +10227,10 @@ bool LLParser::parseFunctionSummary(std::string Name, GlobalValue::GUID GUID,
       if (parseOptionalSignatureTypes(Signature))
         return true;
       break;
+    case lltok::kw_measurementRoots:
+      if (parseMeasurementRoots(MeasurementRoots))
+        return true;
+      break;
     case lltok::kw_allocs:
       if (parseOptionalAllocs(Allocs))
         return true;
@@ -10253,6 +10258,7 @@ bool LLParser::parseFunctionSummary(std::string Name, GlobalValue::GUID GUID,
 
   if (Signature)
     FS->setSignatureTypes(std::move(*Signature));
+  FS->setMeasurementRoots(std::move(MeasurementRoots));
   FS->setModulePath(ModulePath);
 
   return addGlobalValueToIndex(Name, GUID,
@@ -10740,6 +10746,23 @@ bool LLParser::parseParamAccess(FunctionSummary::ParamAccess &Param,
     return true;
 
   return false;
+}
+
+bool LLParser::parseMeasurementRoots(
+    std::vector<GlobalValue::GUID> &Accumulators) {
+  assert(Lex.getKind() == lltok::kw_measurementRoots);
+  Lex.Lex();
+
+  if (parseToken(lltok::colon, "expected ':' here") ||
+      parseToken(lltok::lparen, "expected '(' here"))
+    return true;
+  do {
+    GlobalValue::GUID Accumulator;
+    if (parseUInt64(Accumulator))
+      return true;
+    Accumulators.push_back(Accumulator);
+  } while (EatIfPresent(lltok::comma));
+  return parseToken(lltok::rparen, "expected ')' here");
 }
 
 bool LLParser::parseOptionalSignatureTypes(
