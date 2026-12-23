@@ -8,6 +8,7 @@
 
 #include "llvm/Transforms/Instrumentation/MeasurementReachability.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/ModuleSummaryIndex.h"
 
@@ -61,7 +62,7 @@ static AddressTaken collectAddressTaken(const ModuleSummaryIndex &Index) {
 
 DenseSet<GlobalValue::GUID>
 llvm::computeMeasurementReachable(const ModuleSummaryIndex &Index,
-                                  ArrayRef<GlobalValue::GUID> Roots,
+                                  GlobalValue::GUID Accumulator,
                                   ArrayRef<GlobalValue::GUID> Exported) {
   AddressTaken Taken = collectAddressTaken(Index);
   DenseSet<GlobalValue::GUID> Reached;
@@ -87,7 +88,11 @@ llvm::computeMeasurementReachable(const ModuleSummaryIndex &Index,
     ReachAll(Taken.AnyType);
   };
 
-  ReachAll(Roots);
+  for (const auto &Entry : Index)
+    for (const auto &Summary : Entry.second.getSummaryList())
+      if (const auto *FS = dyn_cast<FunctionSummary>(Summary.get());
+          FS && is_contained(FS->measurementRoots(), Accumulator))
+        Reach(Entry.first);
   while (!Worklist.empty()) {
     ValueInfo VI = Index.getValueInfo(Worklist.pop_back_val());
     if (!VI || VI.getSummaryList().empty()) {

@@ -20,7 +20,7 @@ class ModuleSummaryIndex;
 
 LLVM_ABI DenseSet<GlobalValue::GUID>
 computeMeasurementReachable(const ModuleSummaryIndex &Index,
-                            ArrayRef<GlobalValue::GUID> Roots,
+                            GlobalValue::GUID Accumulator,
                             ArrayRef<GlobalValue::GUID> Exported);
 
 } // namespace llvm
