@@ -375,6 +375,8 @@ static void computeFunctionSummary(
 
   std::vector<CallsiteInfo> Callsites;
   std::vector<AllocInfo> Allocs;
+  FunctionSummary::SignatureTypes Signature{
+      FunctionSummary::signatureTypeId(F.getFunctionType()), {}};
 
 #ifndef NDEBUG
   DenseSet<const CallBase *> CallsThatMayHaveMemprofSummary;
@@ -507,6 +509,8 @@ static void computeFunctionSummary(
         // Skip inline assembly calls.
         if (CI && CI->isInlineAsm())
           continue;
+        Signature.IndirectCalls.push_back(
+            FunctionSummary::signatureTypeId(CB->getFunctionType()));
         // Skip direct calls.
         if (!CalledValue || isa<Constant>(CalledValue))
           continue;
@@ -757,6 +761,7 @@ static void computeFunctionSummary(
       TypeTestAssumeConstVCalls.takeVector(),
       TypeCheckedLoadConstVCalls.takeVector(), std::move(ParamAccesses),
       std::move(Callsites), std::move(Allocs));
+  FuncSummary->setSignatureTypes(std::move(Signature));
   if (NonRenamableLocal)
     CantBePromoted.insert(F.getGUID());
   Index.addGlobalValueSummary(F, std::move(FuncSummary));

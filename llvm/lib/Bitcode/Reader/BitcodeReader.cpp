@@ -7875,6 +7875,7 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
   std::vector<FunctionSummary::ConstVCall> PendingTypeTestAssumeConstVCalls,
       PendingTypeCheckedLoadConstVCalls;
   std::vector<FunctionSummary::ParamAccess> PendingParamAccesses;
+  std::optional<FunctionSummary::SignatureTypes> PendingSignatureTypes;
 
   std::vector<CallsiteInfo> PendingCallsites;
   std::vector<AllocInfo> PendingAllocs;
@@ -8011,6 +8012,8 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
           std::move(PendingTypeCheckedLoadConstVCalls),
           std::move(PendingParamAccesses), std::move(PendingCallsites),
           std::move(PendingAllocs));
+      if (PendingSignatureTypes)
+        FS->setSignatureTypes(*std::exchange(PendingSignatureTypes, {}));
       FS->setModulePath(getThisModule()->first());
       FS->setOriginalName(GUID);
       // Set CurrentPrevailingFS only if prevailing, so subsequent MemProf
@@ -8162,6 +8165,8 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
           std::move(PendingTypeCheckedLoadConstVCalls),
           std::move(PendingParamAccesses), std::move(PendingCallsites),
           std::move(PendingAllocs));
+      if (PendingSignatureTypes)
+        FS->setSignatureTypes(*std::exchange(PendingSignatureTypes, {}));
       LastSeenSummary = FS.get();
       if (MemProfAfterFunctionSummary)
         CurrentPrevailingFS = FS.get();
@@ -8316,6 +8321,14 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
 
     case bitc::FS_PARAM_ACCESS: {
       PendingParamAccesses = parseParamAccesses(Record);
+      break;
+    }
+
+    case bitc::FS_SIGNATURE_TYPES: {
+      if (Record.empty())
+        return error("Invalid signature types record");
+      PendingSignatureTypes = FunctionSummary::SignatureTypes{
+          Record[0], std::vector<uint64_t>(Record.begin() + 1, Record.end())};
       break;
     }
 

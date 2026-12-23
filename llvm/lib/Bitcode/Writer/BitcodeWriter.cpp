@@ -4431,6 +4431,13 @@ static void writeFunctionTypeMetadataRecords(BitstreamWriter &Stream,
     if (!Record.empty())
       Stream.EmitRecord(bitc::FS_PARAM_ACCESS, Record);
   }
+
+  if (const auto &Signature = FS->signatureTypes()) {
+    Record.clear();
+    Record.push_back(Signature->Function);
+    llvm::append_range(Record, Signature->IndirectCalls);
+    Stream.EmitRecord(bitc::FS_SIGNATURE_TYPES, Record);
+  }
 }
 
 /// Collect type IDs from type tests used by function.

@@ -410,6 +410,8 @@ enum Kind {
   kw_noRenameOnPromotion,
   kw_function,
   kw_insts,
+  kw_signature,
+  kw_indirectCalls,
   kw_funcFlags,
   kw_readNone,
   kw_readOnly,

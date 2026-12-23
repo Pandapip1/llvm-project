@@ -828,6 +828,8 @@ lltok::Kind LLLexer::LexIdentifier() {
   KEYWORD(noRenameOnPromotion);
   KEYWORD(function);
   KEYWORD(insts);
+  KEYWORD(signature);
+  KEYWORD(indirectCalls);
   KEYWORD(funcFlags);
   KEYWORD(readNone);
   KEYWORD(readOnly);

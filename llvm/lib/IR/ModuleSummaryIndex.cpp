@@ -14,7 +14,10 @@
 #include "llvm/IR/ModuleSummaryIndex.h"
 #include "llvm/ADT/SCCIterator.h"
 #include "llvm/ADT/Statistic.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/IR/DerivedTypes.h"
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/MD5.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/raw_ostream.h"
 using namespace llvm;
@@ -40,6 +43,42 @@ static cl::opt<bool> PropagateAttrs("propagate-attrs", cl::init(true),
 static cl::opt<bool> ImportConstantsWithRefs(
     "import-constants-with-refs", cl::init(true), cl::Hidden,
     cl::desc("Import constant global variables with references"));
+
+static void printStructuralType(raw_ostream &OS, const Type *Ty) {
+  if (auto *STy = dyn_cast<StructType>(Ty)) {
+    OS << (STy->isPacked() ? "<{" : "{");
+    ListSeparator LS;
+    for (Type *Element : STy->elements()) {
+      OS << LS;
+      printStructuralType(OS, Element);
+    }
+    OS << (STy->isPacked() ? "}>" : "}");
+  } else if (auto *ATy = dyn_cast<ArrayType>(Ty)) {
+    OS << "[" << ATy->getNumElements() << " x ";
+    printStructuralType(OS, ATy->getElementType());
+    OS << "]";
+  } else if (auto *FTy = dyn_cast<FunctionType>(Ty)) {
+    printStructuralType(OS, FTy->getReturnType());
+    OS << " (";
+    ListSeparator LS;
+    for (Type *Param : FTy->params()) {
+      OS << LS;
+      printStructuralType(OS, Param);
+    }
+    if (FTy->isVarArg())
+      OS << LS << "...";
+    OS << ")";
+  } else {
+    Ty->print(OS);
+  }
+}
+
+uint64_t FunctionSummary::signatureTypeId(const FunctionType *Ty) {
+  std::string Spelling;
+  raw_string_ostream OS(Spelling);
+  printStructuralType(OS, Ty);
+  return MD5Hash(Spelling);
+}
 
 FunctionSummary FunctionSummary::ExternalNode =
     FunctionSummary::makeDummyFunctionSummary(
