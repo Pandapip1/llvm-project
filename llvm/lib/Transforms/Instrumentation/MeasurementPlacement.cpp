@@ -21,6 +21,8 @@
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Metadata.h"
+#include "llvm/IR/Module.h"
+#include "llvm/IR/PatternMatch.h"
 #include "llvm/Transforms/Utils/LowerMemIntrinsics.h"
 #include "llvm/Transforms/Utils/ScalarEvolutionExpander.h"
 
@@ -136,35 +138,6 @@ const SCEV *singlePathTrips(const Loop &L, ScalarEvolution &SE,
   return Trips;
 }
 
-struct ByteCall {
-  Value *Length;
-  std::optional<std::pair<Value *, Value *>> MoveSourceDest;
-};
-
-std::optional<ByteCall> byteCall(CallBase &Call, const TargetLibraryInfo &TLI) {
-  if (auto *Move = dyn_cast<MemMoveInst>(&Call))
-    return ByteCall{Move->getLength(),
-                    std::pair(Move->getRawSource(), Move->getRawDest())};
-  if (auto *Mem = dyn_cast<MemIntrinsic>(&Call))
-    return ByteCall{Mem->getLength(), std::nullopt};
-  LibFunc Func;
-  if (!TLI.getLibFunc(Call, Func))
-    return std::nullopt;
-  switch (Func) {
-  case LibFunc_memmove:
-    return ByteCall{Call.getArgOperand(LibcLengthOperand),
-                    std::pair(Call.getArgOperand(LibcSourceOperand),
-                              Call.getArgOperand(LibcDestOperand))};
-  case LibFunc_memcpy:
-  case LibFunc_memset:
-  case LibFunc_memcmp:
-  case LibFunc_bcmp:
-    return ByteCall{Call.getArgOperand(LibcLengthOperand), std::nullopt};
-  default:
-    return std::nullopt;
-  }
-}
-
 void addToAccumulator(Instruction *InsertPt, GlobalVariable *Accumulator,
                       Value *Amount) {
   IRBuilder<> B(InsertPt);
@@ -179,13 +152,199 @@ void addToAccumulator(Instruction *InsertPt, GlobalVariable *Accumulator,
 
 } // namespace
 
+std::optional<MeasurementByteCall>
+llvm::getMeasurementByteCall(CallBase &Call, const TargetLibraryInfo &TLI) {
+  if (auto *Copy = dyn_cast<MemCpyInst>(&Call))
+    return MeasurementByteCall{MeasurementByteCall::Copy, Copy->getLength(),
+                               Copy->getRawSource(), Copy->getRawDest()};
+  if (auto *Move = dyn_cast<MemMoveInst>(&Call))
+    return MeasurementByteCall{MeasurementByteCall::Move, Move->getLength(),
+                               Move->getRawSource(), Move->getRawDest()};
+  if (auto *Set = dyn_cast<MemSetInst>(&Call))
+    return MeasurementByteCall{MeasurementByteCall::Set, Set->getLength(),
+                               nullptr, Set->getRawDest()};
+  LibFunc Func;
+  if (!TLI.getLibFunc(Call, Func))
+    return std::nullopt;
+  auto LibcCall = [&](MeasurementByteCall::KindTy Kind) {
+    Value *Source = Kind == MeasurementByteCall::Set
+                        ? nullptr
+                        : Call.getArgOperand(LibcSourceOperand);
+    return MeasurementByteCall{Kind, Call.getArgOperand(LibcLengthOperand),
+                               Source, Call.getArgOperand(LibcDestOperand)};
+  };
+  switch (Func) {
+  case LibFunc_memcpy:
+    return LibcCall(MeasurementByteCall::Copy);
+  case LibFunc_memmove:
+    return LibcCall(MeasurementByteCall::Move);
+  case LibFunc_memset:
+    return LibcCall(MeasurementByteCall::Set);
+  case LibFunc_memcmp:
+  case LibFunc_bcmp:
+    return LibcCall(MeasurementByteCall::Compare);
+  default:
+    return std::nullopt;
+  }
+}
+
+namespace {
+
+enum ByteLoopArg : unsigned { LoopDestArg, LoopSourceArg, LoopLengthArg };
+
+Function *createByteFunction(Module &M, StringRef Name) {
+  LLVMContext &Ctx = M.getContext();
+  Type *Ptr = PointerType::getUnqual(Ctx);
+  Type *Length = M.getDataLayout().getIntPtrType(Ctx);
+  auto *F = Function::Create(
+      FunctionType::get(Type::getVoidTy(Ctx), {Ptr, Ptr, Length}, false),
+      GlobalValue::InternalLinkage, Name, M);
+  BasicBlock::Create(Ctx, "entry", F);
+  return F;
+}
+
+Expected<MeasurementByteLoop> byteLoop(Function &F, BasicBlock *Within) {
+  DominatorTree DT(F);
+  LoopInfo LI(DT);
+  SmallVector<Loop *, 1> Loops;
+  for (Loop *L : LI)
+    if (!Within || DT.dominates(Within, L->getHeader()))
+      Loops.push_back(L);
+  if (Loops.size() != 1)
+    return createStringError("the byte loop of " + F.getName() + " has " +
+                             Twine(Loops.size()) + " loops, expected one");
+  const DataLayout &DL = F.getDataLayout();
+  MeasurementByteLoop Result{&F, {}};
+  for (BasicBlock *BB : Loops.front()->blocks()) {
+    for (Instruction &I : *BB)
+      if ((isa<LoadInst>(I) || isa<StoreInst>(I)) &&
+          DL.getTypeStoreSize(getLoadStoreType(&I)) != 1)
+        return createStringError("the byte loop of " + F.getName() +
+                                 " accesses more than one byte per iteration");
+    Result.Blocks.push_back(BB);
+  }
+  return Result;
+}
+
+Expected<MeasurementByteLoop> copyLoop(Module &M,
+                                       const TargetTransformInfo &TTI) {
+  Function *F = createByteFunction(M, "measurement.copy");
+  IRBuilder<> B(&F->getEntryBlock());
+  auto *Copy = cast<MemCpyInst>(
+      B.CreateMemCpy(F->getArg(LoopDestArg), Align(1), F->getArg(LoopSourceArg),
+                     Align(1), F->getArg(LoopLengthArg)));
+  B.CreateRetVoid();
+  expandMemCpyAsLoop(Copy, TTI);
+  Copy->eraseFromParent();
+  return byteLoop(*F, nullptr);
+}
+
+Expected<std::pair<MeasurementByteLoop, MeasurementByteLoop>>
+moveLoops(Module &M, const TargetTransformInfo &TTI) {
+  Function *F = createByteFunction(M, "measurement.move");
+  IRBuilder<> B(&F->getEntryBlock());
+  Value *Dest = F->getArg(LoopDestArg);
+  Value *Source = F->getArg(LoopSourceArg);
+  auto *Move = cast<MemMoveInst>(B.CreateMemMove(
+      Dest, Align(1), Source, Align(1), F->getArg(LoopLengthArg)));
+  B.CreateRetVoid();
+  if (!expandMemMoveAsLoop(Move, TTI))
+    return createStringError("LowerMemIntrinsics does not expand memmove");
+  Move->eraseFromParent();
+  using namespace PatternMatch;
+  for (BasicBlock &BB : *F) {
+    BasicBlock *Backward, *Forward;
+    if (!match(BB.getTerminator(),
+               m_Br(m_SpecificICmp(ICmpInst::ICMP_ULT, m_Specific(Source),
+                                   m_Specific(Dest)),
+                    Backward, Forward)))
+      continue;
+    Expected<MeasurementByteLoop> ForwardLoop = byteLoop(*F, Forward);
+    if (!ForwardLoop)
+      return ForwardLoop.takeError();
+    Expected<MeasurementByteLoop> BackwardLoop = byteLoop(*F, Backward);
+    if (!BackwardLoop)
+      return BackwardLoop.takeError();
+    return std::pair(std::move(*ForwardLoop), std::move(*BackwardLoop));
+  }
+  return createStringError(
+      "the memmove expansion has no source-before-destination branch");
+}
+
+Expected<MeasurementByteLoop> setLoop(Module &M,
+                                      const TargetTransformInfo &TTI) {
+  Function *F = createByteFunction(M, "measurement.set");
+  IRBuilder<> B(&F->getEntryBlock());
+  auto *Set = cast<MemSetInst>(
+      B.CreateMemSet(F->getArg(LoopDestArg), B.getInt8(0),
+                     F->getArg(LoopLengthArg), Align(1)));
+  B.CreateRetVoid();
+  expandMemSetAsLoop(Set, TTI);
+  Set->eraseFromParent();
+  return byteLoop(*F, nullptr);
+}
+
+Expected<MeasurementByteLoop> compareLoop(Module &M) {
+  Function *F = createByteFunction(M, "measurement.compare");
+  LLVMContext &Ctx = M.getContext();
+  Value *Length = F->getArg(LoopLengthArg);
+  Type *Index = Length->getType();
+  BasicBlock *Entry = &F->getEntryBlock();
+  BasicBlock *Body = BasicBlock::Create(Ctx, "compare", F);
+  BasicBlock *Exit = BasicBlock::Create(Ctx, "exit", F);
+  IRBuilder<> B(Entry);
+  Value *Zero = ConstantInt::get(Index, 0);
+  B.CreateCondBr(B.CreateICmpNE(Length, Zero), Body, Exit);
+  B.SetInsertPoint(Body);
+  PHINode *At = B.CreatePHI(Index, 2, "index");
+  PHINode *Differs = B.CreatePHI(B.getInt1Ty(), 2, "differs");
+  Value *Left = B.CreateLoad(B.getInt8Ty(),
+                             B.CreateInBoundsGEP(B.getInt8Ty(),
+                                                 F->getArg(LoopDestArg), At));
+  Value *Right = B.CreateLoad(
+      B.getInt8Ty(),
+      B.CreateInBoundsGEP(B.getInt8Ty(), F->getArg(LoopSourceArg), At));
+  Value *NextDiffers = B.CreateOr(Differs, B.CreateICmpNE(Left, Right));
+  Value *Next = B.CreateAdd(At, ConstantInt::get(Index, 1));
+  B.CreateCondBr(B.CreateICmpULT(Next, Length), Body, Exit);
+  At->addIncoming(Zero, Entry);
+  At->addIncoming(Next, Body);
+  Differs->addIncoming(B.getFalse(), Entry);
+  Differs->addIncoming(NextDiffers, Body);
+  B.SetInsertPoint(Exit);
+  B.CreateRetVoid();
+  return byteLoop(*F, nullptr);
+}
+
+} // namespace
+
+Expected<MeasurementByteLoops> llvm::buildMeasurementByteLoops(Module &M) {
+  TargetTransformInfo TTI(M.getDataLayout());
+  Expected<MeasurementByteLoop> Copy = copyLoop(M, TTI);
+  if (!Copy)
+    return Copy.takeError();
+  auto Move = moveLoops(M, TTI);
+  if (!Move)
+    return Move.takeError();
+  Expected<MeasurementByteLoop> Set = setLoop(M, TTI);
+  if (!Set)
+    return Set.takeError();
+  Expected<MeasurementByteLoop> Compare = compareLoop(M);
+  if (!Compare)
+    return Compare.takeError();
+  return MeasurementByteLoops{std::move(*Copy), std::move(Move->first),
+                              std::move(Move->second), std::move(*Set),
+                              std::move(*Compare)};
+}
+
 PreservedAnalyses MeasurementPlacementPass::run(Function &F,
                                                 FunctionAnalysisManager &AM) {
   unsigned Kind = F.getContext().getMDKindID(BlockCostKind);
   unsigned ByteKind = F.getContext().getMDKindID(ByteCostKind);
   auto &TLI = AM.getResult<TargetLibraryAnalysis>(F);
   MapVector<BasicBlock *, AccumulatorCosts> Costs;
-  SmallVector<std::tuple<Instruction *, ByteCall, AccumulatorCostTuples>>
+  SmallVector<
+      std::tuple<Instruction *, MeasurementByteCall, AccumulatorCostTuples>>
       ByteCosts;
   for (BasicBlock &BB : F) {
     if (std::optional<AccumulatorCosts> BlockCosts = readBlockCosts(BB))
@@ -195,7 +354,8 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
       if (!Node)
         continue;
       auto *CB = dyn_cast<CallBase>(&I);
-      std::optional<ByteCall> Call = CB ? byteCall(*CB, TLI) : std::nullopt;
+      std::optional<MeasurementByteCall> Call =
+          CB ? getMeasurementByteCall(*CB, TLI) : std::nullopt;
       if (!Call) {
         F.getContext().emitError(&I, Twine("!") + ByteCostKind +
                                          " is only valid on memcpy, memmove, "
@@ -203,7 +363,7 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
         continue;
       }
       std::optional<AccumulatorCostTuples> PerByte =
-          Call->MoveSourceDest
+          Call->Kind == MeasurementByteCall::Move
               ? readCostTuples(*Node, I, ByteCostKind,
                                {"forward cost", "backward cost"})
               : readCostTuples(*Node, I, ByteCostKind, {"cost"});
@@ -225,9 +385,8 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
     IRBuilder<> B(Call);
     Value *Bytes = B.CreateZExtOrTrunc(Info.Length, B.getInt64Ty());
     Value *Backward =
-        Info.MoveSourceDest
-            ? createMemMoveCopiesBackward(B, Info.MoveSourceDest->first,
-                                          Info.MoveSourceDest->second, TTI)
+        Info.Kind == MeasurementByteCall::Move
+            ? createMemMoveCopiesBackward(B, Info.Source, Info.Dest, TTI)
             : nullptr;
     for (auto &[Accumulator, Values] : PerByte) {
       if (all_of(Values, IsZero))
