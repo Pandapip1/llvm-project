@@ -1448,7 +1448,6 @@ public:
 
   /// Methods for metadata merging.
   LLVM_ABI static MDNode *concatenate(MDNode *A, MDNode *B);
-  LLVM_ABI static MDNode *mergeMeasurement(MDNode *A, MDNode *B);
   LLVM_ABI static MDNode *intersect(MDNode *A, MDNode *B);
   LLVM_ABI static MDNode *getMostGenericTBAA(MDNode *A, MDNode *B);
   LLVM_ABI static MDNode *getMostGenericFPMath(MDNode *A, MDNode *B);

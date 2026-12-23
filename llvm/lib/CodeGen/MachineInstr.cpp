@@ -548,11 +548,6 @@ void MachineInstr::setMMRAMetadata(MachineFunction &MF, MDNode *MMRAs) {
                getDeactivationSymbol(), getMeasurement());
 }
 
-void MachineInstr::mergeMeasurement(MachineFunction &MF, MDNode *Measurement) {
-  if (Measurement)
-    setMeasurement(MF, MDNode::mergeMeasurement(getMeasurement(), Measurement));
-}
-
 void MachineInstr::setMeasurement(MachineFunction &MF, MDNode *Measurement) {
   if (Measurement == getMeasurement())
     return;
@@ -585,7 +580,7 @@ void MachineInstr::cloneInstrSymbols(MachineFunction &MF,
   setHeapAllocMarker(MF, MI.getHeapAllocMarker());
   setPCSections(MF, MI.getPCSections());
   setMMRAMetadata(MF, MI.getMMRAMetadata());
-  mergeMeasurement(MF, MI.getMeasurement());
+  setMeasurement(MF, MI.getMeasurement());
 }
 
 uint32_t MachineInstr::mergeFlagsWith(const MachineInstr &Other) const {
