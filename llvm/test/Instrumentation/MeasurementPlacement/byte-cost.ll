@@ -9,6 +9,7 @@ declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memmove.p0.p0.i32(ptr, ptr, i32, i1)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+declare void @llvm.experimental.memset.pattern.p0.i32.i64(ptr, i32, i64, i1)
 declare ptr @memcpy(ptr, ptr, i64)
 declare ptr @memmove(ptr, ptr, i64)
 declare i32 @memcmp(ptr, ptr, i64)
@@ -31,9 +32,13 @@ define void @intrinsics(ptr %d, ptr %s, i64 %n, i32 %m) {
 ; CHECK:         [[D:%.*]] = mul i64 %n, 5
 ; CHECK:         add i64 {{%.*}}, [[D]]
 ; CHECK:         call void @llvm.memset.p0.i64(ptr %d, i8 0, i64 %n, i1 false){{$}}
+; CHECK:         [[P:%.*]] = mul i64 %n, 9
+; CHECK:         add i64 {{%.*}}, [[P]]
+; CHECK:         call void @llvm.experimental.memset.pattern.p0.i32.i64(ptr %d, i32 7, i64 %n, i1 false){{$}}
   call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 %n, i1 false), !measurement.byte_cost !0
   call void @llvm.memmove.p0.p0.i32(ptr %d, ptr %s, i32 %m, i1 false), !measurement.byte_cost !1
   call void @llvm.memset.p0.i64(ptr %d, i8 0, i64 %n, i1 false), !measurement.byte_cost !2
+  call void @llvm.experimental.memset.pattern.p0.i32.i64(ptr %d, i32 7, i64 %n, i1 false), !measurement.byte_cost !6
   ret void
 }
 
@@ -79,3 +84,4 @@ define void @zero_cost(ptr %d, ptr %s, i64 %n) {
 !3 = !{ptr @acc, i64 6}
 !4 = !{ptr @acc, i64 0}
 !5 = !{ptr @acc, i64 0, i64 0}
+!6 = !{ptr @acc, i64 9}

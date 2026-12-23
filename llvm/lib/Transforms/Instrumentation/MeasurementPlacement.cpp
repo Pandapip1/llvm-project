@@ -23,6 +23,7 @@
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/PatternMatch.h"
+#include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Utils/LowerMemIntrinsics.h"
 #include "llvm/Transforms/Utils/ScalarEvolutionExpander.h"
 
@@ -163,6 +164,10 @@ llvm::getMeasurementByteCall(CallBase &Call, const TargetLibraryInfo &TLI) {
   if (auto *Set = dyn_cast<MemSetInst>(&Call))
     return MeasurementByteCall{MeasurementByteCall::Set, Set->getLength(),
                                nullptr, Set->getRawDest()};
+  if (auto *Pattern = dyn_cast<MemSetPatternInst>(&Call))
+    return MeasurementByteCall{MeasurementByteCall::SetPattern,
+                               Pattern->getLength(), nullptr,
+                               Pattern->getRawDest()};
   LibFunc Func;
   if (!TLI.getLibFunc(Call, Func))
     return std::nullopt;
@@ -191,6 +196,11 @@ llvm::getMeasurementByteCall(CallBase &Call, const TargetLibraryInfo &TLI) {
 namespace {
 
 enum ByteLoopArg : unsigned { LoopDestArg, LoopSourceArg, LoopLengthArg };
+enum PatternLoopArg : unsigned {
+  PatternDestArg,
+  PatternValueArg,
+  PatternLengthArg
+};
 
 Function *createByteFunction(Module &M, StringRef Name) {
   LLVMContext &Ctx = M.getContext();
@@ -203,7 +213,8 @@ Function *createByteFunction(Module &M, StringRef Name) {
   return F;
 }
 
-Expected<MeasurementByteLoop> byteLoop(Function &F, BasicBlock *Within) {
+Expected<MeasurementByteLoop> unitLoop(Function &F, BasicBlock *Within,
+                                       Type *Unit) {
   DominatorTree DT(F);
   LoopInfo LI(DT);
   SmallVector<Loop *, 1> Loops;
@@ -213,17 +224,23 @@ Expected<MeasurementByteLoop> byteLoop(Function &F, BasicBlock *Within) {
   if (Loops.size() != 1)
     return createStringError("the byte loop of " + F.getName() + " has " +
                              Twine(Loops.size()) + " loops, expected one");
-  const DataLayout &DL = F.getDataLayout();
   MeasurementByteLoop Result{&F, {}};
   for (BasicBlock *BB : Loops.front()->blocks()) {
     for (Instruction &I : *BB)
       if ((isa<LoadInst>(I) || isa<StoreInst>(I)) &&
-          DL.getTypeStoreSize(getLoadStoreType(&I)) != 1)
-        return createStringError("the byte loop of " + F.getName() +
-                                 " accesses more than one byte per iteration");
+          getLoadStoreType(&I) != Unit) {
+        std::string UnitName;
+        raw_string_ostream(UnitName) << *Unit;
+        return createStringError("the loop of " + F.getName() +
+                                 " accesses a type other than " + UnitName);
+      }
     Result.Blocks.push_back(BB);
   }
   return Result;
+}
+
+Expected<MeasurementByteLoop> byteLoop(Function &F, BasicBlock *Within) {
+  return unitLoop(F, Within, Type::getInt8Ty(F.getContext()));
 }
 
 Expected<MeasurementByteLoop> copyLoop(Module &M,
@@ -284,6 +301,25 @@ Expected<MeasurementByteLoop> setLoop(Module &M,
   return byteLoop(*F, nullptr);
 }
 
+Expected<MeasurementByteLoop>
+patternLoop(Module &M, const TargetTransformInfo &TTI, Type *Pattern) {
+  LLVMContext &Ctx = M.getContext();
+  Type *Ptr = PointerType::getUnqual(Ctx);
+  Type *Length = M.getDataLayout().getIntPtrType(Ctx);
+  auto *F = Function::Create(
+      FunctionType::get(Type::getVoidTy(Ctx), {Ptr, Pattern, Length}, false),
+      GlobalValue::InternalLinkage, "measurement.set_pattern", M);
+  IRBuilder<> B(BasicBlock::Create(Ctx, "entry", F));
+  auto *Set = cast<MemSetPatternInst>(B.CreateIntrinsic(
+      Intrinsic::experimental_memset_pattern, {Ptr, Pattern, Length},
+      {F->getArg(PatternDestArg), F->getArg(PatternValueArg),
+       F->getArg(PatternLengthArg), B.getFalse()}));
+  B.CreateRetVoid();
+  expandMemSetPatternAsLoop(Set, TTI);
+  Set->eraseFromParent();
+  return unitLoop(*F, nullptr, Pattern);
+}
+
 Expected<MeasurementByteLoop> compareLoop(Module &M) {
   Function *F = createByteFunction(M, "measurement.compare");
   LLVMContext &Ctx = M.getContext();
@@ -318,7 +354,8 @@ Expected<MeasurementByteLoop> compareLoop(Module &M) {
 
 } // namespace
 
-Expected<MeasurementByteLoops> llvm::buildMeasurementByteLoops(Module &M) {
+Expected<MeasurementByteLoops>
+llvm::buildMeasurementByteLoops(Module &M, ArrayRef<Type *> PatternTypes) {
   TargetTransformInfo TTI(M.getDataLayout());
   Expected<MeasurementByteLoop> Copy = copyLoop(M, TTI);
   if (!Copy)
@@ -329,12 +366,19 @@ Expected<MeasurementByteLoops> llvm::buildMeasurementByteLoops(Module &M) {
   Expected<MeasurementByteLoop> Set = setLoop(M, TTI);
   if (!Set)
     return Set.takeError();
+  SmallVector<std::pair<Type *, MeasurementByteLoop>, 0> SetPatterns;
+  for (Type *Pattern : PatternTypes) {
+    Expected<MeasurementByteLoop> Loop = patternLoop(M, TTI, Pattern);
+    if (!Loop)
+      return Loop.takeError();
+    SetPatterns.push_back({Pattern, std::move(*Loop)});
+  }
   Expected<MeasurementByteLoop> Compare = compareLoop(M);
   if (!Compare)
     return Compare.takeError();
-  return MeasurementByteLoops{std::move(*Copy), std::move(Move->first),
+  return MeasurementByteLoops{std::move(*Copy),        std::move(Move->first),
                               std::move(Move->second), std::move(*Set),
-                              std::move(*Compare)};
+                              std::move(SetPatterns),  std::move(*Compare)};
 }
 
 PreservedAnalyses MeasurementPlacementPass::run(Function &F,
@@ -359,7 +403,8 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
       if (!Call) {
         F.getContext().emitError(&I, Twine("!") + ByteCostKind +
                                          " is only valid on memcpy, memmove, "
-                                         "memset, memcmp and bcmp calls");
+                                         "memset, memset.pattern, memcmp and "
+                                         "bcmp calls");
         continue;
       }
       std::optional<AccumulatorCostTuples> PerByte =

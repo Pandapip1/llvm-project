@@ -10,6 +10,7 @@
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
@@ -39,6 +40,7 @@ define void @calls(ptr %d, ptr %s, i64 %n) {
   call void @llvm.memcpy.p0.p0.i64(ptr %d, ptr %s, i64 %n, i1 false)
   call void @llvm.memmove.p0.p0.i64(ptr %d, ptr %s, i64 %n, i1 false)
   call void @llvm.memset.p0.i64(ptr %d, i8 0, i64 %n, i1 false)
+  call void @llvm.experimental.memset.pattern.p0.i32.i64(ptr %d, i32 7, i64 %n, i1 false)
   call ptr @memcpy(ptr %d, ptr %s, i64 %n)
   call ptr @memmove(ptr %d, ptr %s, i64 %n)
   call ptr @memset(ptr %d, i32 0, i64 %n)
@@ -69,8 +71,8 @@ TEST(MeasurementByteCallTest, ClassifiesIntrinsicsAndLibcCalls) {
   Value *Length = F.getArg(2);
   using Kind = MeasurementByteCall::KindTy;
   const std::optional<Kind> Kinds[] = {
-      Kind::Copy, Kind::Move, Kind::Set,     Kind::Copy,  Kind::Move,
-      Kind::Set,  Kind::Compare, Kind::Compare, std::nullopt};
+      Kind::Copy, Kind::Move, Kind::Set,     Kind::SetPattern, Kind::Copy,
+      Kind::Move, Kind::Set,  Kind::Compare, Kind::Compare,    std::nullopt};
   SmallVector<CallBase *> CallSites;
   for (Instruction &I : instructions(F))
     if (auto *CB = dyn_cast<CallBase>(&I))
@@ -84,11 +86,12 @@ TEST(MeasurementByteCallTest, ClassifiesIntrinsicsAndLibcCalls) {
     EXPECT_EQ(Call->Kind, *Want);
     EXPECT_EQ(Call->Length, Length);
     EXPECT_EQ(Call->Dest, Dest);
-    EXPECT_EQ(Call->Source, *Want == Kind::Set ? nullptr : Source);
+    bool Sets = *Want == Kind::Set || *Want == Kind::SetPattern;
+    EXPECT_EQ(Call->Source, Sets ? nullptr : Source);
   }
 }
 
-unsigned count(const MeasurementByteLoop &Loop, unsigned Opcode) {
+unsigned countOpcode(const MeasurementByteLoop &Loop, unsigned Opcode) {
   unsigned N = 0;
   for (BasicBlock *BB : Loop.Blocks)
     for (Instruction &I : *BB)
@@ -114,21 +117,35 @@ TEST_P(MeasurementByteLoopsTest, OneByteLoopPerKind) {
   LLVMContext Ctx;
   Module M("scratch", Ctx);
   M.setDataLayout(GetParam());
-  Expected<MeasurementByteLoops> Loops = buildMeasurementByteLoops(M);
+  Type *Patterns[] = {Type::getInt32Ty(Ctx), Type::getInt128Ty(Ctx),
+                      FixedVectorType::get(Type::getInt16Ty(Ctx), 4)};
+  Expected<MeasurementByteLoops> Loops = buildMeasurementByteLoops(M, Patterns);
   ASSERT_THAT_EXPECTED(Loops, Succeeded());
+  ASSERT_EQ(Loops->SetPatterns.size(), std::size(Patterns));
+  for (auto [Pattern, Entry] : zip_equal(Patterns, Loops->SetPatterns)) {
+    auto &[Ty, Loop] = Entry;
+    EXPECT_EQ(Ty, Pattern);
+    expectSingleLoop(Loop);
+    EXPECT_EQ(countOpcode(Loop, Instruction::Load), 0u);
+    EXPECT_EQ(countOpcode(Loop, Instruction::Store), 1u);
+    for (BasicBlock *BB : Loop.Blocks)
+      for (Instruction &I : *BB)
+        if (auto *Store = dyn_cast<StoreInst>(&I))
+          EXPECT_EQ(Store->getValueOperand()->getType(), Pattern);
+  }
   for (const MeasurementByteLoop *Loop :
        {&Loops->Copy, &Loops->MoveForward, &Loops->MoveBackward, &Loops->Set,
         &Loops->Compare})
     expectSingleLoop(*Loop);
   for (const MeasurementByteLoop *Loop :
        {&Loops->Copy, &Loops->MoveForward, &Loops->MoveBackward}) {
-    EXPECT_EQ(count(*Loop, Instruction::Load), 1u);
-    EXPECT_EQ(count(*Loop, Instruction::Store), 1u);
+    EXPECT_EQ(countOpcode(*Loop, Instruction::Load), 1u);
+    EXPECT_EQ(countOpcode(*Loop, Instruction::Store), 1u);
   }
-  EXPECT_EQ(count(Loops->Set, Instruction::Load), 0u);
-  EXPECT_EQ(count(Loops->Set, Instruction::Store), 1u);
-  EXPECT_EQ(count(Loops->Compare, Instruction::Load), 2u);
-  EXPECT_EQ(count(Loops->Compare, Instruction::Store), 0u);
+  EXPECT_EQ(countOpcode(Loops->Set, Instruction::Load), 0u);
+  EXPECT_EQ(countOpcode(Loops->Set, Instruction::Store), 1u);
+  EXPECT_EQ(countOpcode(Loops->Compare, Instruction::Load), 2u);
+  EXPECT_EQ(countOpcode(Loops->Compare, Instruction::Store), 0u);
   EXPECT_EQ(Loops->MoveForward.F, Loops->MoveBackward.F);
   for (BasicBlock *BB : Loops->MoveForward.Blocks)
     EXPECT_FALSE(is_contained(Loops->MoveBackward.Blocks, BB));

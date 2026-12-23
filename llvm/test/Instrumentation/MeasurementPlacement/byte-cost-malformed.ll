@@ -4,7 +4,7 @@
 
 declare ptr @malloc(i64)
 
-; CHECK: error: !measurement.byte_cost is only valid on memcpy, memmove, memset, memcmp and bcmp calls
+; CHECK: error: !measurement.byte_cost is only valid on memcpy, memmove, memset, memset.pattern, memcmp and bcmp calls
 define void @not_a_copy(i64 %n) {
   %p = call ptr @malloc(i64 %n), !measurement.byte_cost !0
   ret void
