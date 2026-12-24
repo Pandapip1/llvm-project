@@ -667,6 +667,15 @@ GlobalValue *IRLinker::copyGlobalValueProto(const GlobalValue *SGV,
       NewGO->copyMetadata(cast<GlobalObject>(SGV), 0);
       if (SGV->isDeclaration() && NewGO->hasMetadata())
         UnmappedMetadata.insert(NewGO);
+    } else if (!ForDefinition) {
+      if (const auto *SGO = dyn_cast<GlobalObject>(SGV))
+        if (MDNode *GUID = SGO->getMetadata(LLVMContext::MD_unique_id);
+            GUID &&
+            SGO->getGUID() !=
+                GlobalValue::getGUIDAssumingExternalLinkage(
+                    GlobalValue::getGlobalIdentifier(
+                        SGV->getName(), GlobalValue::ExternalLinkage, "")))
+          NewGO->setMetadata(LLVMContext::MD_unique_id, GUID);
     }
   }
 
