@@ -1292,6 +1292,27 @@ void llvm::ComputeCrossModuleImport(
     ELI.second.insert_range(NewExports);
   }
 
+  // A module references a local of another module only when it imported the
+  // referencing code in an earlier link and enters this one pre-optimized. The
+  // local is exported, so this link promotes it under the same name.
+  for (const auto &[ModPath, DefinedGVSummaries] : ModuleToDefinedGVSummaries) {
+    auto ExportForeignLocal = [&](ValueInfo VI) {
+      if (DefinedGVSummaries.count(VI.getGUID()))
+        return;
+      for (const auto &Def : VI.getSummaryList())
+        if (GlobalValue::isLocalLinkage(Def->linkage()))
+          ExportLists[Def->modulePath()].insert(VI);
+    };
+    for (const auto &[GUID, S] : DefinedGVSummaries) {
+      const GlobalValueSummary *Base = S->getBaseObject();
+      for (ValueInfo VI : Base->refs())
+        ExportForeignLocal(VI);
+      if (const auto *FS = dyn_cast<FunctionSummary>(Base))
+        for (ValueInfo VI : llvm::make_first_range(FS->calls()))
+          ExportForeignLocal(VI);
+    }
+  }
+
   assert(checkVariableImport(Index, ImportLists, ExportLists));
 #ifndef NDEBUG
   LLVM_DEBUG(dbgs() << "Import/Export lists for " << ImportLists.size()

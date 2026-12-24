@@ -14,6 +14,7 @@
 #include "llvm/Transforms/Utils/FunctionImportUtils.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/TimeProfiler.h"
+#include "llvm/Transforms/Utils/AssignGUID.h"
 
 using namespace llvm;
 
@@ -383,7 +384,14 @@ void FunctionImportGlobalProcessing::processGlobalsForThinLTO() {
       }
 }
 
-void FunctionImportGlobalProcessing::run() { processGlobalsForThinLTO(); }
+void FunctionImportGlobalProcessing::run() {
+  // Locals promoted for import keep their original GUID, so an importing
+  // module that enters a later link as a pre-optimized module still references
+  // them by that GUID.
+  if (isPerformingImport())
+    AssignGUIDPass::runOnModule(M);
+  processGlobalsForThinLTO();
+}
 
 void llvm::renameModuleForThinLTO(Module &M, const ModuleSummaryIndex &Index,
                                   bool ClearDSOLocalOnDeclarations,
