@@ -1947,6 +1947,9 @@ Expected<bool> FunctionImporter::importFunctions(
     Module &DestModule, const FunctionImporter::ImportMapTy &ImportList) {
   LLVM_DEBUG(dbgs() << "Starting import for Module "
                     << DestModule.getModuleIdentifier() << "\n");
+  if (DestModule.isPreOptimized())
+    return false;
+
   unsigned ImportedCount = 0, ImportedGVCount = 0;
   // Before carrying out any imports, see if this module defines functions in
   // MoveSymbolGUID. If it does, delete them here (but leave the declaration).
