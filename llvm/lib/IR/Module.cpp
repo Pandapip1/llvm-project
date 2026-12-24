@@ -728,6 +728,16 @@ void Module::setRtLibUseGOT() {
   addModuleFlag(ModFlagBehavior::Max, "RtLibUseGOT", 1);
 }
 
+bool Module::isPreOptimized() const {
+  auto *Val =
+      cast_or_null<ConstantAsMetadata>(getModuleFlag("pre-optimized"));
+  return Val && (cast<ConstantInt>(Val->getValue())->getZExtValue() > 0);
+}
+
+void Module::setPreOptimized() {
+  addModuleFlag(ModFlagBehavior::Max, "pre-optimized", 1);
+}
+
 bool Module::getDirectAccessExternalData() const {
   auto *Val = cast_or_null<ConstantAsMetadata>(
       getModuleFlag("direct-access-external-data"));

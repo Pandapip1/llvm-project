@@ -1075,6 +1075,13 @@ public:
   /// Set that PLT should be avoid for RTLib calls.
   void setRtLibUseGOT();
 
+  /// Returns true if this module was optimized before it entered LTO, so LTO
+  /// neither imports into it, imports from it, nor optimizes it again.
+  bool isPreOptimized() const;
+
+  /// Set that this module was optimized before it entered LTO.
+  void setPreOptimized();
+
   /// Get/set whether referencing global variables can use direct access
   /// relocations on ELF targets.
   bool getDirectAccessExternalData() const;

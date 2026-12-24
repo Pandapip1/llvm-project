@@ -237,6 +237,9 @@ crossImportIntoModule(Module &TheModule, const ModuleSummaryIndex &Index,
 static void optimizeModule(Module &TheModule, TargetMachine &TM,
                            unsigned OptLevel, bool Freestanding,
                            bool DebugPassManager, ModuleSummaryIndex *Index) {
+  if (TheModule.isPreOptimized())
+    return;
+
   std::optional<PGOOptions> PGOOpt;
   if (LTORunCSIRInstr) {
     PGOOpt =
@@ -469,7 +472,8 @@ ProcessThinLTOModule(Module &TheModule, ModuleSummaryIndex &Index,
     promoteModule(TheModule, Index, ClearDSOLocalOnDeclarations);
 
     // Apply summary-based prevailing-symbol resolution decisions.
-    thinLTOFinalizeInModule(TheModule, DefinedGlobals, /*PropagateAttrs=*/true);
+    thinLTOFinalizeInModule(TheModule, DefinedGlobals,
+                            /*PropagateAttrs=*/!TheModule.isPreOptimized());
 
     // Save temps: after promotion.
     saveTempBitcode(TheModule, SaveTempsDir, count, ".1.promoted.bc");

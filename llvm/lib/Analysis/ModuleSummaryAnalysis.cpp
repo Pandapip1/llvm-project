@@ -1153,7 +1153,7 @@ ModuleSummaryIndex llvm::buildModuleSummaryIndex(
     assert(GlobalList.second.getSummaryList().size() == 1 &&
            "Expected module's index to have one summary per GUID");
     auto &Summary = GlobalList.second.getSummaryList()[0];
-    if (!IsThinLTO) {
+    if (!IsThinLTO || M.isPreOptimized()) {
       Summary->setNotEligibleToImport();
       continue;
     }
