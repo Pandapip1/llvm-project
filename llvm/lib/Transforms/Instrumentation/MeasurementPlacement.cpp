@@ -115,7 +115,8 @@ void remarkAdd(OptimizationRemarkEmitter &ORE, const DebugLoc &Loc,
                StringRef Kind, StringRef K, const Origins &Covered) {
   ORE.emit([&] {
     OptimizationRemark Remark(PassName, "PlacedAdd", Loc, BB);
-    Remark << ore::NV("Accumulator", Accumulator->getName())
+    Remark << ore::NV("GUID", BB->getParent()->getGUID())
+           << ore::NV("Accumulator", Accumulator->getName())
            << ore::NV("Kind", Kind) << ore::NV("K", K);
     for (const Origin &O : Covered)
       Remark << ore::NV("Origin", originText(O));
