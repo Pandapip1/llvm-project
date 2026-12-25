@@ -47,6 +47,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
+#include "llvm/Transforms/Utils/LoopMeasurement.h"
 #include "llvm/Transforms/Utils/LoopUtils.h"
 #include "llvm/Transforms/Utils/ScalarEvolutionExpander.h"
 #include "llvm/Transforms/Utils/UnrollLoop.h"
@@ -356,6 +357,8 @@ llvm::UnrollAndJamLoop(Loop *L, unsigned Count, unsigned TripCount,
                          << DIL->getFilename() << " Line: " << DIL->getLine());
           }
 
+  LoopMeasurement Measurement(*L);
+  std::vector<BasicBlock *> OriginalBlocks(BlockBegin, BlockEnd);
   // Copy all blocks
   for (unsigned It = 1; It != Count; ++It) {
     SmallVector<BasicBlock *, 8> NewBlocks;
@@ -428,6 +431,7 @@ llvm::UnrollAndJamLoop(Loop *L, unsigned Count, unsigned TripCount,
 
     // Remap all instructions in the most recent iteration
     remapInstructionsInBlocks(NewBlocks, LastValueMap);
+    Measurement.specialize(NewBlocks, Count, It, CompletelyUnroll);
     for (BasicBlock *NewBlock : NewBlocks) {
       for (Instruction &I : *NewBlock) {
         if (auto *II = dyn_cast<AssumeInst>(&I))
@@ -450,6 +454,8 @@ llvm::UnrollAndJamLoop(Loop *L, unsigned Count, unsigned TripCount,
       Phi.removeIncomingValue(1);
     }
   }
+
+  Measurement.specialize(OriginalBlocks, Count, 0, CompletelyUnroll);
 
   // Now that all the basic blocks for the unrolled iterations are in place,
   // finish up connecting the blocks and phi nodes. At this point LastValueMap
