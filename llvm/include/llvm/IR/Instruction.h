@@ -496,6 +496,7 @@ public:
   LLVM_ABI void setMetadata(unsigned KindID, MDNode *Node);
   LLVM_ABI void setMetadata(StringRef Kind, MDNode *Node);
   LLVM_ABI void mergeMeasurement(const Instruction &Other);
+  LLVM_ABI void addMeasurement(MDNode *Records, MDNode *CallSites);
   LLVM_ABI void inlineMeasurement(const CallBase &Caller);
   LLVM_ABI static void cloneMeasurementLoops(
       ArrayRef<BasicBlock *> Blocks, ArrayRef<Metadata *> Shared = {});

@@ -116,6 +116,11 @@ class IRBuilderBase {
   /// builder.
   DebugLoc StoredDL;
 
+  /// The measurement records and call sites that will be applied to
+  /// instructions inserted by this builder.
+  MDNode *StoredMeasurement = nullptr;
+  MDNode *StoredMeasurementCallSites = nullptr;
+
 protected:
   BasicBlock *BB;
   BasicBlock::iterator InsertPt;
@@ -146,6 +151,7 @@ public:
   InstTy *Insert(InstTy *I, const Twine &Name = "") const {
     Inserter.InsertHelper(I, Name, InsertPt);
     SetInstDebugLocation(I);
+    SetInstMeasurement(I);
     return I;
   }
 
@@ -233,6 +239,24 @@ public:
 
   /// Get location information used by debugging information.
   LLVM_ABI DebugLoc getCurrentDebugLocation() const;
+
+  /// Set the measurement records (!llvm.measurement) given to every inserted
+  /// instruction and the call sites (!llvm.measurement.callsite) given to
+  /// every inserted call. Null clears either.
+  void SetCurrentMeasurement(MDNode *Records, MDNode *CallSites) {
+    StoredMeasurement = Records;
+    StoredMeasurementCallSites = CallSites;
+  }
+
+  MDNode *getCurrentMeasurement() const { return StoredMeasurement; }
+
+  MDNode *getCurrentMeasurementCallSites() const {
+    return StoredMeasurementCallSites;
+  }
+
+  /// Add the current measurement records, and on a call the current call
+  /// sites, to the specified instruction, joined with any it already carries.
+  LLVM_ABI void SetInstMeasurement(Instruction *I) const;
 
   /// If this builder has a current debug location, set it on the
   /// specified instruction.
@@ -360,17 +384,22 @@ public:
   //===--------------------------------------------------------------------===//
 
   // RAII object that stores the current insertion point and restores it
-  // when the object is destroyed. This includes the debug location.
+  // when the object is destroyed. This includes the debug location and the
+  // measurement origin.
   class InsertPointGuard {
     IRBuilderBase &Builder;
     AssertingVH<BasicBlock> Block;
     BasicBlock::iterator Point;
     DebugLoc DbgLoc;
+    MDNode *Measurement;
+    MDNode *MeasurementCallSites;
 
   public:
     InsertPointGuard(IRBuilderBase &B)
         : Builder(B), Block(B.GetInsertBlock()), Point(B.GetInsertPoint()),
-          DbgLoc(B.getCurrentDebugLocation()) {}
+          DbgLoc(B.getCurrentDebugLocation()),
+          Measurement(B.getCurrentMeasurement()),
+          MeasurementCallSites(B.getCurrentMeasurementCallSites()) {}
 
     InsertPointGuard(const InsertPointGuard &) = delete;
     InsertPointGuard &operator=(const InsertPointGuard &) = delete;
@@ -378,6 +407,7 @@ public:
     ~InsertPointGuard() {
       Builder.restoreIP(InsertPoint(Block, Point));
       Builder.SetCurrentDebugLocation(DbgLoc);
+      Builder.SetCurrentMeasurement(Measurement, MeasurementCallSites);
     }
   };
 
