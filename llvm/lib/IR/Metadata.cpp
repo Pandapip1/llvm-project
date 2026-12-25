@@ -1769,6 +1769,14 @@ void Instruction::inlineMeasurement(const CallBase &Caller) {
                             nullptr, Sites);
 }
 
+void Instruction::addMeasurement(MDNode *Records, MDNode *CallSites) {
+  assert((!CallSites || isa<CallBase>(this)) &&
+         "measurement call sites belong on calls");
+  mergeMeasurementRecords(*this, LLVMContext::MD_measurement, Records, nullptr);
+  mergeMeasurementRecords(*this, LLVMContext::MD_measurement_callsite,
+                          CallSites, nullptr);
+}
+
 void Instruction::mergeMeasurement(const Instruction &Other) {
   mergeMeasurementRecords(*this, LLVMContext::MD_measurement,
                           Other.getMetadata(LLVMContext::MD_measurement), nullptr);

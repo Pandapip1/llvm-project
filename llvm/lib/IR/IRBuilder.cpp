@@ -70,6 +70,11 @@ void IRBuilderBase::SetInstDebugLocation(Instruction *I) const {
   I->setDebugLoc(StoredDL.orElse(I->getDebugLoc()));
 }
 
+void IRBuilderBase::SetInstMeasurement(Instruction *I) const {
+  I->addMeasurement(StoredMeasurement,
+                    isa<CallBase>(I) ? StoredMeasurementCallSites : nullptr);
+}
+
 Value *IRBuilderBase::CreateAggregateCast(Value *V, Type *DestTy) {
   Type *SrcTy = V->getType();
   if (SrcTy == DestTy)
