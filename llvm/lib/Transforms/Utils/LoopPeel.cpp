@@ -1316,6 +1316,10 @@ void llvm::peelLoop(Loop *L, unsigned PeelCount, bool PeelLast, LoopInfo *LI,
   identifyNoAliasScopesToClone(L->getBlocks(), LoopLocalNoAliasDeclScopes);
 
   LoopMeasurement Measurement(*L);
+  MDTuple *PeelOffset =
+      PeelLast && !Measurement.empty()
+          ? Instruction::createMeasurementOffset(Header->getContext())
+          : nullptr;
   // For each peeled-off iteration, make a copy of the loop.
   ValueToValueMapTy VMap;
   for (unsigned Iter = 0; Iter < PeelCount; ++Iter) {
@@ -1330,8 +1334,9 @@ void llvm::peelLoop(Loop *L, unsigned PeelCount, bool PeelLast, LoopInfo *LI,
     // previous one.
     remapInstructionsInBlocks(NewBlocks, VMap);
     Measurement.cloneNestedLoops(NewBlocks);
-    if (!PeelLast)
-      Measurement.specialize(NewBlocks, 1, Iter, true);
+    if (PeelLast)
+      Measurement.rebase(NewBlocks, {}, PeelOffset);
+    Measurement.specialize(NewBlocks, 1, Iter, true);
 
     if (Iter == 0) {
       if (PeelLast) {
