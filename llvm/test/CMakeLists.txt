@@ -117,6 +117,7 @@ set(LLVM_TEST_DEPENDS
   llvm-lipo
   llvm-locstats
   llvm-lto2
+  llvm-measurement-solve
   llvm-mc
   llvm-mca
   llvm-ml

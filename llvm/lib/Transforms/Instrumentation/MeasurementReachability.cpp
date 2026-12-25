@@ -14,24 +14,15 @@
 
 using namespace llvm;
 
-namespace {
-
-struct AddressTaken {
-  DenseMap<uint64_t, SmallVector<GlobalValue::GUID, 0>> ByType;
-  SmallVector<GlobalValue::GUID, 0> AnyType;
-  SmallVector<GlobalValue::GUID, 0> All;
-};
-
-} // namespace
-
-static AddressTaken collectAddressTaken(const ModuleSummaryIndex &Index) {
+MeasurementAddressTaken
+MeasurementAddressTaken::collect(const ModuleSummaryIndex &Index) {
   DenseSet<GlobalValue::GUID> Referenced;
   for (const auto &Entry : Index)
     for (const auto &Summary : Entry.second.getSummaryList())
       for (ValueInfo Ref : Summary->refs())
         Referenced.insert(Ref.getGUID());
 
-  AddressTaken Taken;
+  MeasurementAddressTaken Taken;
   for (GlobalValue::GUID GUID : Referenced) {
     ValueInfo VI = Index.getValueInfo(GUID);
     if (!VI)
@@ -60,11 +51,35 @@ static AddressTaken collectAddressTaken(const ModuleSummaryIndex &Index) {
   return Taken;
 }
 
+SmallVector<GlobalValue::GUID, 0>
+MeasurementAddressTaken::targets(uint64_t Type) const {
+  SmallVector<GlobalValue::GUID, 0> Targets;
+  if (auto It = ByType.find(Type); It != ByType.end())
+    append_range(Targets, It->second);
+  for (GlobalValue::GUID GUID : AnyType)
+    if (!is_contained(Targets, GUID))
+      Targets.push_back(GUID);
+  return Targets;
+}
+
 DenseSet<GlobalValue::GUID>
 llvm::computeMeasurementReachable(const ModuleSummaryIndex &Index,
                                   GlobalValue::GUID Accumulator,
                                   ArrayRef<GlobalValue::GUID> Exported) {
-  AddressTaken Taken = collectAddressTaken(Index);
+  SmallVector<GlobalValue::GUID, 0> Roots;
+  for (const auto &Entry : Index)
+    for (const auto &Summary : Entry.second.getSummaryList())
+      if (const auto *FS = dyn_cast<FunctionSummary>(Summary.get());
+          FS && is_contained(FS->measurementRoots(), Accumulator))
+        Roots.push_back(Entry.first);
+  return computeMeasurementReachableFrom(Index, Roots, Exported);
+}
+
+DenseSet<GlobalValue::GUID>
+llvm::computeMeasurementReachableFrom(const ModuleSummaryIndex &Index,
+                                      ArrayRef<GlobalValue::GUID> Roots,
+                                      ArrayRef<GlobalValue::GUID> Exported) {
+  MeasurementAddressTaken Taken = MeasurementAddressTaken::collect(Index);
   DenseSet<GlobalValue::GUID> Reached;
   SmallVector<GlobalValue::GUID, 0> Worklist;
   auto Reach = [&](GlobalValue::GUID GUID) {
@@ -82,17 +97,9 @@ llvm::computeMeasurementReachable(const ModuleSummaryIndex &Index,
     ReachAll(Taken.All);
     ReachAll(Exported);
   };
-  auto ReachType = [&](uint64_t Type) {
-    if (auto It = Taken.ByType.find(Type); It != Taken.ByType.end())
-      ReachAll(It->second);
-    ReachAll(Taken.AnyType);
-  };
+  auto ReachType = [&](uint64_t Type) { ReachAll(Taken.targets(Type)); };
 
-  for (const auto &Entry : Index)
-    for (const auto &Summary : Entry.second.getSummaryList())
-      if (const auto *FS = dyn_cast<FunctionSummary>(Summary.get());
-          FS && is_contained(FS->measurementRoots(), Accumulator))
-        Reach(Entry.first);
+  ReachAll(Roots);
   while (!Worklist.empty()) {
     ValueInfo VI = Index.getValueInfo(Worklist.pop_back_val());
     if (!VI || VI.getSummaryList().empty()) {

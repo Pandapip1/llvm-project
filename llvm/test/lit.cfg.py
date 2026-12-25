@@ -287,6 +287,7 @@ tools.extend(
         "llvm-link",
         "llvm-lto",
         "llvm-lto2",
+        "llvm-measurement-solve",
         "llvm-mc",
         "llvm-mca",
         "llvm-modextract",
