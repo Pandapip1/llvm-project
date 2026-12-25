@@ -949,6 +949,111 @@ TEST_F(IRBuilderTest, RAIIHelpersTest) {
   EXPECT_EQ(BB, Builder.GetInsertBlock());
 }
 
+
+static Metadata *measurementInt(LLVMContext &Ctx, uint64_t Value) {
+  return ConstantAsMetadata::get(
+      ConstantInt::get(Type::getInt128Ty(Ctx), Value));
+}
+
+static MDTuple *measurementRecords(LLVMContext &Ctx, uint64_t Region) {
+  MDTuple *NoPoint = MDTuple::get(Ctx, {});
+  MDTuple *Record = MDTuple::get(
+      Ctx, {measurementInt(Ctx, 1), measurementInt(Ctx, Region),
+            MDTuple::get(Ctx, {}), MDTuple::get(Ctx, {NoPoint})});
+  return MDTuple::get(Ctx, {Record});
+}
+
+static MDTuple *measurementCallSites(LLVMContext &Ctx, uint64_t Site) {
+  MDTuple *Frame =
+      MDTuple::get(Ctx, {measurementInt(Ctx, 1), measurementInt(Ctx, Site)});
+  MDTuple *NoPoint = MDTuple::get(Ctx, {});
+  return MDTuple::get(Ctx, {MDTuple::get(Ctx, {MDTuple::get(Ctx, {Frame}),
+                                               MDTuple::get(Ctx, {NoPoint})})});
+}
+
+TEST_F(IRBuilderTest, MeasurementOrigin) {
+  IRBuilder<> Builder(BB);
+  MDTuple *Records = measurementRecords(Ctx, 10);
+  MDTuple *Sites = measurementCallSites(Ctx, 20);
+  Builder.SetCurrentMeasurement(Records, Sites);
+  EXPECT_EQ(Records, Builder.getCurrentMeasurement());
+  EXPECT_EQ(Sites, Builder.getCurrentMeasurementCallSites());
+
+  Value *Load = Builder.CreateLoad(GV->getValueType(), GV);
+  auto *Add = cast<Instruction>(Builder.CreateFAdd(Load, Load));
+  EXPECT_EQ(Records, Add->getMetadata(LLVMContext::MD_measurement));
+  EXPECT_EQ(nullptr, Add->getMetadata(LLVMContext::MD_measurement_callsite));
+
+  Value *Folded = Builder.CreateAdd(Builder.getInt32(1), Builder.getInt32(2));
+  EXPECT_TRUE(isa<Constant>(Folded));
+
+  Value *Splat = Builder.CreateVectorSplat(4, Load);
+  auto *Shuffle = cast<ShuffleVectorInst>(Splat);
+  auto *InsertElt = cast<InsertElementInst>(Shuffle->getOperand(0));
+  EXPECT_EQ(Records, Shuffle->getMetadata(LLVMContext::MD_measurement));
+  EXPECT_EQ(Records, InsertElt->getMetadata(LLVMContext::MD_measurement));
+
+  Function *Callee = Intrinsic::getOrInsertDeclaration(
+      M.get(), Intrinsic::trap);
+  CallInst *Call = Builder.CreateCall(Callee);
+  EXPECT_EQ(Records, Call->getMetadata(LLVMContext::MD_measurement));
+  EXPECT_EQ(Sites, Call->getMetadata(LLVMContext::MD_measurement_callsite));
+
+  Builder.SetCurrentMeasurement(nullptr, nullptr);
+  auto *Plain = cast<Instruction>(Builder.CreateFAdd(Load, Load));
+  EXPECT_EQ(nullptr, Plain->getMetadata(LLVMContext::MD_measurement));
+  CallInst *PlainCall = Builder.CreateCall(Callee);
+  EXPECT_EQ(nullptr, PlainCall->getMetadata(LLVMContext::MD_measurement));
+  EXPECT_EQ(nullptr,
+            PlainCall->getMetadata(LLVMContext::MD_measurement_callsite));
+
+  Builder.CreateRetVoid();
+  EXPECT_FALSE(verifyModule(*M, &errs()));
+}
+
+TEST_F(IRBuilderTest, MeasurementOriginInsertPointGuard) {
+  IRBuilder<> Builder(BB);
+  MDTuple *Outer = measurementRecords(Ctx, 10);
+  MDTuple *OuterSites = measurementCallSites(Ctx, 20);
+  MDTuple *Inner = measurementRecords(Ctx, 11);
+  MDTuple *InnerSites = measurementCallSites(Ctx, 21);
+  Value *Load = Builder.CreateLoad(GV->getValueType(), GV);
+
+  {
+    IRBuilder<>::InsertPointGuard Guard(Builder);
+    Builder.SetCurrentMeasurement(Outer, OuterSites);
+  }
+  EXPECT_EQ(nullptr, Builder.getCurrentMeasurement());
+  EXPECT_EQ(nullptr, Builder.getCurrentMeasurementCallSites());
+
+  Builder.SetCurrentMeasurement(Outer, OuterSites);
+  {
+    IRBuilder<>::InsertPointGuard Guard(Builder);
+    Builder.SetInsertPoint(cast<Instruction>(Load));
+    Builder.SetCurrentMeasurement(Inner, InnerSites);
+    auto *InGuard = cast<Instruction>(Builder.CreateLoad(GV->getValueType(), GV));
+    EXPECT_EQ(Inner, InGuard->getMetadata(LLVMContext::MD_measurement));
+  }
+  EXPECT_EQ(Outer, Builder.getCurrentMeasurement());
+  EXPECT_EQ(OuterSites, Builder.getCurrentMeasurementCallSites());
+  auto *After = cast<Instruction>(Builder.CreateFAdd(Load, Load));
+  EXPECT_EQ(Outer, After->getMetadata(LLVMContext::MD_measurement));
+}
+
+TEST_F(IRBuilderTest, MeasurementOriginJoinsInsertedRecords) {
+  IRBuilder<> Builder(BB);
+  Value *Load = Builder.CreateLoad(GV->getValueType(), GV);
+  auto *Moved = BinaryOperator::CreateFAdd(Load, Load);
+  Moved->setMetadata(LLVMContext::MD_measurement, measurementRecords(Ctx, 10));
+  Builder.SetCurrentMeasurement(measurementRecords(Ctx, 11), nullptr);
+  Builder.Insert(Moved);
+  MDNode *Joined = Moved->getMetadata(LLVMContext::MD_measurement);
+  ASSERT_NE(nullptr, Joined);
+  ASSERT_EQ(2u, Joined->getNumOperands());
+  EXPECT_EQ(measurementRecords(Ctx, 10)->getOperand(0), Joined->getOperand(0));
+  EXPECT_EQ(measurementRecords(Ctx, 11)->getOperand(0), Joined->getOperand(1));
+}
+
 TEST_F(IRBuilderTest, createFunction) {
   IRBuilder<> Builder(BB);
   DIBuilder DIB(*M);
