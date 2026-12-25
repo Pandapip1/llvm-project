@@ -1,4 +1,4 @@
-; RUN: opt -passes=measurement-placement -pass-remarks-output=%t.yaml -disable-output %s
+; RUN: opt -passes='assign-guid,function(measurement-placement)' -pass-remarks-output=%t.yaml -disable-output %s
 ; RUN: FileCheck %s < %t.yaml
 
 @acc = global i64 0, align 8
@@ -9,6 +9,7 @@
 ; CHECK-NEXT: DebugLoc: { File: work.rs, Line: 5, Column: 0 }
 ; CHECK-NEXT: Function: copy
 ; CHECK-NEXT: Args:
+; CHECK-NEXT:   - GUID: {{'?}}{{[0-9]+}}{{'?$}}
 ; CHECK-NEXT:   - Accumulator: acc
 ; CHECK-NEXT:   - Kind: libc
 ; CHECK-NEXT:   - K: {{'?}}bytes*2{{'?$}}
@@ -25,6 +26,7 @@ define void @copy(ptr %d, ptr %s, i64 %n) !dbg !32 {
 ; CHECK-NEXT: DebugLoc: { File: work.rs, Line: 2, Column: 0 }
 ; CHECK-NEXT: Function: two_regions
 ; CHECK-NEXT: Args:
+; CHECK-NEXT:   - GUID: {{'?}}{{[0-9]+}}{{'?$}}
 ; CHECK-NEXT:   - Accumulator: acc
 ; CHECK-NEXT:   - Kind: block
 ; CHECK-NEXT:   - K: {{'?}}2{{'?$}}
@@ -36,6 +38,7 @@ define void @copy(ptr %d, ptr %s, i64 %n) !dbg !32 {
 ; CHECK-NEXT: DebugLoc: { File: work.rs, Line: 3, Column: 0 }
 ; CHECK-NEXT: Function: two_regions
 ; CHECK-NEXT: Args:
+; CHECK-NEXT:   - GUID: {{'?}}{{[0-9]+}}{{'?$}}
 ; CHECK-NEXT:   - Accumulator: acc
 ; CHECK-NEXT:   - Kind: loop
 ; CHECK-NEXT:   - K: {{'?}}10*4{{'?$}}
