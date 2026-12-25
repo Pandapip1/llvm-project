@@ -1028,6 +1028,7 @@ Loop *llvm::cloneLoopWithPreheader(BasicBlock *Before, BasicBlock *LoopDomBB,
                                    const Twine &NameSuffix, LoopInfo *LI,
                                    DominatorTree *DT,
                                    SmallVectorImpl<BasicBlock *> &Blocks) {
+  size_t FirstBlock = Blocks.size();
   Function *F = OrigLoop->getHeader()->getParent();
   Loop *ParentLoop = OrigLoop->getParentLoop();
   DenseMap<Loop *, Loop *> LMap;
@@ -1103,6 +1104,7 @@ Loop *llvm::cloneLoopWithPreheader(BasicBlock *Before, BasicBlock *LoopDomBB,
   F->splice(Before->getIterator(), F, NewLoop->getHeader()->getIterator(),
             F->end());
 
+  Instruction::cloneMeasurementLoops(ArrayRef(Blocks).drop_front(FirstBlock));
   return NewLoop;
 }
 
