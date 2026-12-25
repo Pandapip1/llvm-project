@@ -9118,6 +9118,26 @@ regions that contributed to it. The attachment is a nonempty tuple of
 unique measurement records. Each record is a metadata tuple. The attachment
 does not affect program semantics.
 
+A record is `!{i128 <instance>, i128 <region>, <context>, <iterations>}`.
+The context is a tuple of `!{i128, i128}` call-site frames, outermost first.
+The iterations are a nonempty tuple of points, each the source iteration the
+instruction belongs to. A point is a tuple of axes `!{i128 <loop region>,
+<index>}`, one per enclosing source loop. An index is an expression tree whose
+first operand is an `i8` opcode:
+
+- `distinct !{i8 0}`: ordinal, the iteration count of the physical loop
+  whose loop ID binds it with `!{!"llvm.loop.measurement", i128 <loop
+  region>, <ordinal>}`.
+- `!{i8 1, i32 <n>}`: the natural number `n`.
+- `!{i8 2, <a>, <b>}`: `a + b`.
+- `!{i8 3, <a>, <b>}`: `a * b`.
+- `distinct !{i8 4}`: offset, the number of the loop's source iterations
+  that run before the physical loop or loop copy whose indices add it. An
+  offset is never bound to a loop.
+
+Unrolling, peeling, remainder loops and loop cloning rewrite the indices so
+that every physical copy keeps the source iteration of each instruction.
+
 When common subexpression elimination replaces several computations
 with one, the surviving instruction carries the union of their records.
 A record shared by the inputs appears once. This also applies when

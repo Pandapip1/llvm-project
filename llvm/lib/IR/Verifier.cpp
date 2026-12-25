@@ -5706,6 +5706,10 @@ static bool isMeasurementOrdinal(const Metadata *MD) {
       if (!measurement::isOrdinal(Expr))
         return false;
       break;
+    case static_cast<uint8_t>(measurement::Op::Offset):
+      if (!measurement::isOffset(Expr))
+        return false;
+      break;
     case static_cast<uint8_t>(measurement::Op::Natural): {
       if (Expr->getNumOperands() != 2)
         return false;

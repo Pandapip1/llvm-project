@@ -36,6 +36,7 @@ class DataLayout;
 class DbgMarker;
 class FastMathFlags;
 class MDNode;
+class MDTuple;
 class Metadata;
 class Module;
 struct AAMDNodes;
@@ -500,6 +501,11 @@ public:
       ArrayRef<BasicBlock *> Blocks, ArrayRef<Metadata *> Shared = {});
   LLVM_ABI void unrollMeasurement(ArrayRef<Metadata *> Ordinals, unsigned Factor,
                                   unsigned Index, bool Complete);
+  LLVM_ABI void rebaseMeasurement(ArrayRef<Metadata *> Ordinals,
+                                  ArrayRef<Metadata *> Indices,
+                                  Metadata *Offset);
+  LLVM_ABI static MDTuple *createMeasurementOrdinal(LLVMContext &C);
+  LLVM_ABI static MDTuple *createMeasurementOffset(LLVMContext &C);
 
   /// Copy metadata from \p SrcInst to this instruction. \p WL, if not empty,
   /// specifies the list of meta data that needs to be copied. If \p WL is

@@ -1833,26 +1833,13 @@ void Instruction::cloneMeasurementLoops(ArrayRef<BasicBlock *> Blocks,
           I.setMetadata(Kind, measurement::mapTuples(cast<MDTuple>(MD), Remap));
 }
 
-void Instruction::unrollMeasurement(ArrayRef<Metadata *> Ordinals,
-                                    unsigned Factor, unsigned Index,
-                                    bool Complete) {
+static void rewriteMeasurementPoints(Instruction &I,
+                                     function_ref<MDTuple *(MDTuple *)> Rewrite) {
   using namespace measurement;
-  if (!hasMetadata(LLVMContext::MD_measurement) &&
-      !hasMetadata(LLVMContext::MD_measurement_callsite))
-    return;
-  LLVMContext &C = getContext();
-  auto Rewrite = [&](MDTuple *T) {
-    if (!is_contained(Ordinals, T))
-      return T;
-    auto *Offset = natural(C, Index);
-    if (Complete)
-      return Offset;
-    auto *Base = expression(C, Op::Multiply, {T, natural(C, Factor)});
-    return expression(C, Op::Add, {Base, Offset});
-  };
+  LLVMContext &C = I.getContext();
   for (unsigned Kind :
        {LLVMContext::MD_measurement, LLVMContext::MD_measurement_callsite}) {
-    MDNode *List = getMetadata(Kind);
+    MDNode *List = I.getMetadata(Kind);
     if (!List)
       continue;
     SmallVector<Metadata *, 4> Records;
@@ -1866,8 +1853,50 @@ void Instruction::unrollMeasurement(ArrayRef<Metadata *> Ordinals,
       Fields.push_back(MDTuple::get(C, Points.getArrayRef()));
       Records.push_back(MDTuple::get(C, Fields));
     }
-    setMetadata(Kind, MDTuple::get(C, Records));
+    I.setMetadata(Kind, MDTuple::get(C, Records));
   }
+}
+
+void Instruction::unrollMeasurement(ArrayRef<Metadata *> Ordinals,
+                                    unsigned Factor, unsigned Index,
+                                    bool Complete) {
+  using namespace measurement;
+  LLVMContext &C = getContext();
+  rewriteMeasurementPoints(*this, [&](MDTuple *T) {
+    if (!is_contained(Ordinals, T))
+      return T;
+    auto *Offset = natural(C, Index);
+    if (Complete)
+      return Offset;
+    auto *Base = expression(C, Op::Multiply, {T, natural(C, Factor)});
+    return expression(C, Op::Add, {Base, Offset});
+  });
+}
+
+void Instruction::rebaseMeasurement(ArrayRef<Metadata *> Ordinals,
+                                    ArrayRef<Metadata *> Indices,
+                                    Metadata *Offset) {
+  using namespace measurement;
+  assert((Indices.empty() || Indices.size() == Ordinals.size()) &&
+         "one index per ordinal");
+  LLVMContext &C = getContext();
+  rewriteMeasurementPoints(*this, [&](MDTuple *T) {
+    auto *It = find(Ordinals, T);
+    if (It == Ordinals.end())
+      return T;
+    auto *Index = Indices.empty()
+                      ? T
+                      : cast<MDTuple>(Indices[It - Ordinals.begin()]);
+    return Offset ? expression(C, Op::Add, {Offset, Index}) : Index;
+  });
+}
+
+MDTuple *Instruction::createMeasurementOrdinal(LLVMContext &C) {
+  return measurement::leaf(C, measurement::Op::Ordinal);
+}
+
+MDTuple *Instruction::createMeasurementOffset(LLVMContext &C) {
+  return measurement::leaf(C, measurement::Op::Offset);
 }
 
 void Instruction::dropUnknownNonDebugMetadata(ArrayRef<unsigned> KnownIDs) {

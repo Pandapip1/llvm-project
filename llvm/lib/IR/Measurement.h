@@ -9,7 +9,7 @@
 
 namespace llvm::measurement {
 
-enum class Op : uint8_t { Ordinal, Natural, Add, Multiply };
+enum class Op : uint8_t { Ordinal, Natural, Add, Multiply, Offset };
 
 inline MDTuple *expression(LLVMContext &C, Op Code, ArrayRef<Metadata *> Args) {
   auto *ID = ConstantInt::get(Type::getInt8Ty(C), static_cast<uint8_t>(Code));
@@ -23,12 +23,21 @@ inline MDTuple *natural(LLVMContext &C, unsigned Value) {
   return expression(C, Op::Natural, {ConstantAsMetadata::get(Int)});
 }
 
-inline bool isOrdinal(const MDTuple *T) {
+inline bool isLeaf(const MDTuple *T, Op Code) {
   if (!T->isDistinct() || T->getNumOperands() != 1)
     return false;
   auto *ID = mdconst::dyn_extract_or_null<ConstantInt>(T->getOperand(0));
   return ID && ID->getBitWidth() == 8 &&
-         ID->getZExtValue() == static_cast<unsigned>(Op::Ordinal);
+         ID->getZExtValue() == static_cast<unsigned>(Code);
+}
+
+inline bool isOrdinal(const MDTuple *T) { return isLeaf(T, Op::Ordinal); }
+
+inline bool isOffset(const MDTuple *T) { return isLeaf(T, Op::Offset); }
+
+inline MDTuple *leaf(LLVMContext &C, Op Code) {
+  auto *ID = ConstantInt::get(Type::getInt8Ty(C), static_cast<uint8_t>(Code));
+  return MDTuple::getDistinct(C, {ConstantAsMetadata::get(ID)});
 }
 
 inline MDTuple *mapTuples(const MDTuple *Root,
@@ -39,7 +48,7 @@ inline MDTuple *mapTuples(const MDTuple *Root,
     auto [Tuple, Exit] = Work.pop_back_val();
     if (Mapped.contains(Tuple))
       continue;
-    if (isOrdinal(Tuple)) {
+    if (isOrdinal(Tuple) || isOffset(Tuple)) {
       Mapped[Tuple] = Rewrite(const_cast<MDTuple *>(Tuple));
       continue;
     }
