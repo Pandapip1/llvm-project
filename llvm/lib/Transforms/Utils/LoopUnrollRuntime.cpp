@@ -37,6 +37,7 @@
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Local.h"
+#include "llvm/Transforms/Utils/LoopMeasurement.h"
 #include "llvm/Transforms/Utils/LoopUtils.h"
 #include "llvm/Transforms/Utils/ScalarEvolutionExpander.h"
 #include "llvm/Transforms/Utils/UnrollLoop.h"
@@ -940,10 +941,23 @@ bool llvm::UnrollRuntimeLoopRemainder(
   // iterations. This function adds the appropriate CFG connections.
   BasicBlock *InsertBot = UseEpilogRemainder ? LatchExit : PrologExit;
   BasicBlock *InsertTop = UseEpilogRemainder ? EpilogPreHeader : PrologPreHeader;
+  LoopMeasurement Measurement(*L);
   Loop *remainderLoop =
       CloneLoopBlocks(L, ModVal, UseEpilogRemainder, UnrollRemainder, InsertTop,
                       InsertBot, NewPreHeader, NewBlocks, LoopBlocks, VMap, DT,
                       LI, Count, OriginalTripCount, OriginalLoopProb);
+  Measurement.cloneNestedLoops(NewBlocks);
+  SmallVector<Metadata *, 4> RemainderOrdinals =
+      Measurement.bind(*remainderLoop);
+  if (!Measurement.empty()) {
+    MDTuple *Offset = Instruction::createMeasurementOffset(F->getContext());
+    if (UseEpilogRemainder) {
+      Measurement.rebase(NewBlocks, RemainderOrdinals, Offset);
+    } else {
+      Measurement.rebase(NewBlocks, RemainderOrdinals, nullptr);
+      Measurement.rebase(L->getBlocks(), {}, Offset);
+    }
+  }
 
   // Insert the cloned blocks into the function.
   F->splice(InsertBot->getIterator(), F, NewBlocks[0]->getIterator(), F->end());
