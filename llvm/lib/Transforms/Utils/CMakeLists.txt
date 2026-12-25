@@ -52,6 +52,7 @@ add_llvm_component_library(LLVMTransformUtils
   LoopUnroll.cpp
   LoopUnrollAndJam.cpp
   LoopUnrollRuntime.cpp
+  LoopMeasurement.cpp
   LoopUtils.cpp
   LoopVersioning.cpp
   LowerAtomic.cpp

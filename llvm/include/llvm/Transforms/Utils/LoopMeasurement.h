@@ -5,6 +5,7 @@
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Metadata.h"
+#include "llvm/Support/Error.h"
 
 namespace llvm {
 
@@ -71,6 +72,21 @@ public:
     return Fresh;
   }
 };
+
+/// A source loop whose header block the front end marked while emitting a
+/// function: the loop's region ID and the ordinal its iteration axes use.
+struct MeasurementLoopHeader {
+  BasicBlock *Header;
+  Metadata *Region;
+  MDTuple *Ordinal;
+};
+
+/// Bind each marked source loop to the physical loop LoopInfo finds at its
+/// header: every latch of that loop gets one loop ID holding the options its
+/// latches had plus an llvm.loop.measurement option per marked source loop.
+/// A marked block that heads no loop is an error and changes nothing.
+LLVM_ABI Error bindMeasurementLoops(Function &F,
+                                    ArrayRef<MeasurementLoopHeader> Headers);
 
 } // namespace llvm
 
