@@ -1,5 +1,5 @@
-#ifndef LLVM_LIB_IR_MEASUREMENT_H
-#define LLVM_LIB_IR_MEASUREMENT_H
+#ifndef LLVM_IR_MEASUREMENTMETADATA_H
+#define LLVM_IR_MEASUREMENTMETADATA_H
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"

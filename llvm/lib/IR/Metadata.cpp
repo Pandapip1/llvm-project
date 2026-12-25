@@ -11,8 +11,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/IR/Metadata.h"
+#include "llvm/IR/MeasurementMetadata.h"
 #include "LLVMContextImpl.h"
-#include "Measurement.h"
 #include "MetadataImpl.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
