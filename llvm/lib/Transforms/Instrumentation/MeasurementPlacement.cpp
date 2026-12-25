@@ -8,8 +8,11 @@
 
 #include "llvm/Transforms/Instrumentation/MeasurementPlacement.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Analysis/LoopInfo.h"
+#include "llvm/Analysis/OptimizationRemarkEmitter.h"
 #include "llvm/Analysis/ScalarEvolution.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
@@ -33,6 +36,7 @@ namespace {
 
 constexpr StringLiteral BlockCostKind = "measurement.block_cost";
 constexpr StringLiteral ByteCostKind = "measurement.byte_cost";
+constexpr char PassName[] = "measurement-placement";
 
 enum LibcOperand : unsigned {
   LibcDestOperand,
@@ -48,11 +52,76 @@ using AccumulatorCosts = MapVector<GlobalVariable *, uint64_t>;
 using AccumulatorCostTuples =
     MapVector<GlobalVariable *, SmallVector<uint64_t, NumMoveCosts>>;
 
+using Origin = std::tuple<const Metadata *, const Metadata *, const Metadata *>;
+using Origins = SetVector<Origin>;
+
 struct LoopAdd {
-  BasicBlock *Preheader;
+  const Loop *L;
   GlobalVariable *Accumulator;
+  const SCEV *Trips;
+  uint64_t Cost;
   const SCEV *Amount;
+  Origins Covered;
 };
+
+void addOrigins(const Instruction &I, Origins &Covered) {
+  const MDNode *Records = I.getMetadata(LLVMContext::MD_measurement);
+  if (!Records)
+    return;
+  for (const MDOperand &Op : Records->operands()) {
+    const auto *Record = cast<MDTuple>(Op.get());
+    Covered.insert(
+        {Record->getOperand(0), Record->getOperand(1), Record->getOperand(2)});
+  }
+}
+
+void addOrigins(const BasicBlock &BB, Origins &Covered) {
+  for (const Instruction &I : BB)
+    addOrigins(I, Covered);
+}
+
+void printId(raw_ostream &OS, const Metadata *ID) {
+  mdconst::extract<ConstantInt>(ID)->getValue().print(OS, /*isSigned=*/false);
+}
+
+std::string originText(const Origin &O) {
+  auto [Instance, Region, Context] = O;
+  std::string Text;
+  raw_string_ostream OS(Text);
+  printId(OS, Instance);
+  OS << '/';
+  printId(OS, Region);
+  OS << '/';
+  ListSeparator LS(",");
+  for (const MDOperand &Frame : cast<MDTuple>(Context)->operands()) {
+    const auto *Pair = cast<MDTuple>(Frame.get());
+    OS << LS;
+    printId(OS, Pair->getOperand(0));
+    OS << ':';
+    printId(OS, Pair->getOperand(1));
+  }
+  return Text;
+}
+
+DebugLoc firstLoc(const BasicBlock &BB) {
+  for (const Instruction &I : BB)
+    if (DebugLoc Loc = I.getDebugLoc())
+      return Loc;
+  return DebugLoc();
+}
+
+void remarkAdd(OptimizationRemarkEmitter &ORE, const DebugLoc &Loc,
+               const BasicBlock *BB, const GlobalVariable *Accumulator,
+               StringRef Kind, StringRef K, const Origins &Covered) {
+  ORE.emit([&] {
+    OptimizationRemark Remark(PassName, "PlacedAdd", Loc, BB);
+    Remark << ore::NV("Accumulator", Accumulator->getName())
+           << ore::NV("Kind", Kind) << ore::NV("K", K);
+    for (const Origin &O : Covered)
+      Remark << ore::NV("Origin", originText(O));
+    return Remark;
+  });
+}
 
 std::optional<AccumulatorCostTuples>
 readCostTuples(const MDNode &Node, const Instruction &I, StringRef KindName,
@@ -422,6 +491,7 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
   for (Instruction &I : instructions(F))
     I.setMetadata(ByteKind, nullptr);
   auto &TTI = AM.getResult<TargetIRAnalysis>(F);
+  auto &ORE = AM.getResult<OptimizationRemarkEmitterAnalysis>(F);
   for (auto &[Call, Info, PerByte] : ByteCosts) {
     auto IsZero = [](uint64_t Cost) { return !Cost; };
     if (all_of(PerByte,
@@ -437,9 +507,19 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
       if (all_of(Values, IsZero))
         continue;
       Value *Cost = B.getInt64(Values[ForwardCost]);
-      if (Backward)
+      std::string K = "bytes*" + utostr(Values[ForwardCost]);
+      if (Backward) {
         Cost = B.CreateSelect(Backward, B.getInt64(Values[BackwardCost]), Cost);
+        K = "bytes*(backward ? " + utostr(Values[BackwardCost]) + " : " +
+            utostr(Values[ForwardCost]) + ")";
+      }
       addToAccumulator(Call, Accumulator, B.CreateMul(Bytes, Cost));
+      if (ORE.enabled()) {
+        Origins Covered;
+        addOrigins(*Call, Covered);
+        remarkAdd(ORE, Call->getDebugLoc(), Call->getParent(), Accumulator,
+                  "libc", K, Covered);
+      }
     }
   }
 
@@ -455,25 +535,30 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
     if (!Trips)
       continue;
     AccumulatorCosts Body;
+    MapVector<GlobalVariable *, Origins> Covered;
     for (BasicBlock *BB : L->blocks()) {
       Hoisted.insert(BB);
       auto It = Costs.find(BB);
       if (It != Costs.end())
-        for (auto [Accumulator, Cost] : It->second)
+        for (auto [Accumulator, Cost] : It->second) {
           Body[Accumulator] += Cost;
+          if (Cost && ORE.enabled())
+            addOrigins(*BB, Covered[Accumulator]);
+        }
     }
     Type *I64 = Type::getInt64Ty(F.getContext());
     for (auto [Accumulator, Cost] : Body)
       if (Cost)
-        LoopAdds.push_back({L->getLoopPreheader(), Accumulator,
-                            SE.getMulExpr(Trips, SE.getConstant(I64, Cost))});
+        LoopAdds.push_back({L, Accumulator, Trips, Cost,
+                            SE.getMulExpr(Trips, SE.getConstant(I64, Cost)),
+                            std::move(Covered[Accumulator])});
   }
 
   SmallVector<std::pair<LoopAdd, Value *>> Amounts;
   for (const LoopAdd &Add : LoopAdds)
-    Amounts.push_back(
-        {Add, Expander.expandCodeFor(Add.Amount, Add.Amount->getType(),
-                                     Add.Preheader->getTerminator())});
+    Amounts.push_back({Add, Expander.expandCodeFor(
+                                Add.Amount, Add.Amount->getType(),
+                                Add.L->getLoopPreheader()->getTerminator())});
 
   for (auto &[BB, BlockCosts] : Costs) {
     BB->getTerminator()->setMetadata(Kind, nullptr);
@@ -487,14 +572,30 @@ PreservedAnalyses MeasurementPlacementPass::run(Function &F,
                                    " has no insertion point");
       continue;
     }
+    Origins Covered;
+    if (ORE.enabled())
+      addOrigins(*BB, Covered);
+    DebugLoc Loc = firstLoc(*BB);
     for (auto [Accumulator, Cost] : BlockCosts)
-      if (Cost)
+      if (Cost) {
         addToAccumulator(&*InsertPt, Accumulator,
                          ConstantInt::get(Type::getInt64Ty(F.getContext()),
                                           Cost));
+        remarkAdd(ORE, Loc, BB, Accumulator, "block", utostr(Cost), Covered);
+      }
   }
-  for (auto &[Add, Amount] : Amounts)
-    addToAccumulator(Add.Preheader->getTerminator(), Add.Accumulator, Amount);
+  for (auto &[Add, Amount] : Amounts) {
+    BasicBlock *Preheader = Add.L->getLoopPreheader();
+    addToAccumulator(Preheader->getTerminator(), Add.Accumulator, Amount);
+    if (!ORE.enabled())
+      continue;
+    std::string K;
+    raw_string_ostream OS(K);
+    Add.Trips->print(OS);
+    OS << '*' << Add.Cost;
+    remarkAdd(ORE, Add.L->getStartLoc(), Preheader, Add.Accumulator, "loop", K,
+              Add.Covered);
+  }
 
   PreservedAnalyses PA;
   PA.preserveSet<CFGAnalyses>();
