@@ -273,6 +273,11 @@ makeFollowupLoopID(MDNode *OrigLoopID, ArrayRef<StringRef> FollowupAttrs,
                    const char *InheritOptionsAttrsPrefix = "",
                    bool AlwaysNew = false);
 
+/// Sets the loop ID of \p L to a followup ID from makeFollowupLoopID. The
+/// measurement bindings (llvm.loop.measurement) of \p FollowupID are replaced
+/// by those of \p L, since a binding belongs to the physical loop.
+LLVM_ABI void setFollowupLoopID(Loop &L, MDNode *FollowupID);
+
 /// Look for the loop attribute that disables all transformation heuristic.
 LLVM_ABI bool hasDisableAllTransformsHint(const Loop *L);
 

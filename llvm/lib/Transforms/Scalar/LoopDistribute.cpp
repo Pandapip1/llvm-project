@@ -597,8 +597,7 @@ private:
          Part->hasDepCycle() ? LLVMLoopDistributeFollowupSequential
                              : LLVMLoopDistributeFollowupCoincident});
     if (PartitionID) {
-      Loop *NewLoop = Part->getDistributedLoop();
-      NewLoop->setLoopID(*PartitionID);
+      setFollowupLoopID(*Part->getDistributedLoop(), *PartitionID);
     }
   }
 };
@@ -829,7 +828,7 @@ public:
           OrigLoopID,
           {LLVMLoopDistributeFollowupAll, LLVMLoopDistributeFollowupFallback},
           "llvm.loop.distribute.", true);
-      LVer.getNonVersionedLoop()->setLoopID(UnversionedLoopID);
+      setFollowupLoopID(*LVer.getNonVersionedLoop(), UnversionedLoopID);
       addStringMetadataToLoop(LVer.getNonVersionedLoop(), DistributedMetaData,
                               true);
     }

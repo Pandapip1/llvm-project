@@ -345,6 +345,37 @@ std::optional<MDNode *> llvm::makeFollowupLoopID(
   return FollowupLoopID;
 }
 
+void llvm::setFollowupLoopID(Loop &L, MDNode *FollowupID) {
+  auto IsBinding = [](const Metadata *MD) {
+    auto *Option = dyn_cast_if_present<MDTuple>(MD);
+    return Option && Option->getNumOperands() == 3 &&
+           Option->getOperand(0).equalsStr("llvm.loop.measurement");
+  };
+  SmallVector<Metadata *, 8> MDs{nullptr};
+  if (FollowupID)
+    for (const MDOperand &Op : drop_begin(FollowupID->operands()))
+      if (!IsBinding(Op))
+        MDs.push_back(Op);
+  if (MDNode *Current = L.getLoopID())
+    for (const MDOperand &Op : drop_begin(Current->operands()))
+      if (IsBinding(Op))
+        MDs.push_back(Op);
+  if (FollowupID && equal(drop_begin(MDs), drop_begin(FollowupID->operands()),
+                           [](Metadata *Kept, const MDOperand &Op) {
+                             return Kept == Op.get();
+                           })) {
+    L.setLoopID(FollowupID);
+    return;
+  }
+  if (MDs.size() == 1) {
+    L.setLoopID(nullptr);
+    return;
+  }
+  MDNode *LoopID = MDNode::getDistinct(L.getHeader()->getContext(), MDs);
+  LoopID->replaceOperandWith(0, LoopID);
+  L.setLoopID(LoopID);
+}
+
 bool llvm::hasDisableAllTransformsHint(const Loop *L) {
   return getBooleanLoopAttribute(L, LLVMLoopDisableNonforced);
 }
