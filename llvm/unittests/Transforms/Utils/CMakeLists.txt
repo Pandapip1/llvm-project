@@ -23,6 +23,7 @@ add_llvm_unittest(UtilsTests
   FunctionComparatorTest.cpp
   IntegerDivisionTest.cpp
   LocalTest.cpp
+  LoopMeasurementTest.cpp
   LoopRotationUtilsTest.cpp
   LoopUtilsTest.cpp
   MemTransferLowering.cpp
@@ -34,3 +35,4 @@ add_llvm_unittest(UtilsTests
   ValueMapperTest.cpp
   ProfDataUtilTest.cpp
   )
+target_link_libraries(UtilsTests PRIVATE LLVMTestingSupport)
