@@ -10186,6 +10186,7 @@ bool LLParser::parseFunctionSummary(std::string Name, GlobalValue::GUID GUID,
   std::vector<FunctionSummary::ParamAccess> ParamAccesses;
   std::optional<FunctionSummary::SignatureTypes> Signature;
   std::vector<GlobalValue::GUID> MeasurementRoots;
+  std::vector<uint64_t> MeasurementGraph;
   SmallVector<ValueInfo, 0> Refs;
   std::vector<CallsiteInfo> Callsites;
   std::vector<AllocInfo> Allocs;
@@ -10228,7 +10229,11 @@ bool LLParser::parseFunctionSummary(std::string Name, GlobalValue::GUID GUID,
         return true;
       break;
     case lltok::kw_measurementRoots:
-      if (parseMeasurementRoots(MeasurementRoots))
+      if (parseMeasurementWords(lltok::kw_measurementRoots, MeasurementRoots))
+        return true;
+      break;
+    case lltok::kw_measurementGraph:
+      if (parseMeasurementWords(lltok::kw_measurementGraph, MeasurementGraph))
         return true;
       break;
     case lltok::kw_allocs:
@@ -10259,6 +10264,7 @@ bool LLParser::parseFunctionSummary(std::string Name, GlobalValue::GUID GUID,
   if (Signature)
     FS->setSignatureTypes(std::move(*Signature));
   FS->setMeasurementRoots(std::move(MeasurementRoots));
+  FS->setMeasurementGraph(std::move(MeasurementGraph));
   FS->setModulePath(ModulePath);
 
   return addGlobalValueToIndex(Name, GUID,
@@ -10748,19 +10754,19 @@ bool LLParser::parseParamAccess(FunctionSummary::ParamAccess &Param,
   return false;
 }
 
-bool LLParser::parseMeasurementRoots(
-    std::vector<GlobalValue::GUID> &Accumulators) {
-  assert(Lex.getKind() == lltok::kw_measurementRoots);
+bool LLParser::parseMeasurementWords(lltok::Kind Kind,
+                                     std::vector<uint64_t> &Words) {
+  assert(Lex.getKind() == Kind);
   Lex.Lex();
 
   if (parseToken(lltok::colon, "expected ':' here") ||
       parseToken(lltok::lparen, "expected '(' here"))
     return true;
   do {
-    GlobalValue::GUID Accumulator;
-    if (parseUInt64(Accumulator))
+    uint64_t Word;
+    if (parseUInt64(Word))
       return true;
-    Accumulators.push_back(Accumulator);
+    Words.push_back(Word);
   } while (EatIfPresent(lltok::comma));
   return parseToken(lltok::rparen, "expected ')' here");
 }

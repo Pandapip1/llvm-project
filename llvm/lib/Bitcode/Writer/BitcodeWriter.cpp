@@ -4441,6 +4441,9 @@ static void writeFunctionTypeMetadataRecords(BitstreamWriter &Stream,
 
   if (!FS->measurementRoots().empty())
     Stream.EmitRecord(bitc::FS_MEASUREMENT_ROOTS, FS->measurementRoots());
+
+  if (!FS->measurementGraph().empty())
+    Stream.EmitRecord(bitc::FS_MEASUREMENT_GRAPH, FS->measurementGraph());
 }
 
 /// Collect type IDs from type tests used by function.

@@ -3644,6 +3644,14 @@ void AssemblyWriter::printFunctionSummary(const FunctionSummary *FS) {
     Out << ")";
   }
 
+  if (!FS->measurementGraph().empty()) {
+    Out << ", measurementGraph: (";
+    ListSeparator MGS;
+    for (uint64_t Word : FS->measurementGraph())
+      Out << MGS << Word;
+    Out << ")";
+  }
+
   auto PrintRange = [&](const ConstantRange &Range) {
     Out << "[" << Range.getSignedMin() << ", " << Range.getSignedMax() << "]";
   };

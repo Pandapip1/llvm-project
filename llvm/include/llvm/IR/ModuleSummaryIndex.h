@@ -1051,6 +1051,8 @@ private:
 
   std::vector<GlobalValue::GUID> MeasurementRoots;
 
+  std::vector<uint64_t> MeasurementGraph;
+
 public:
   FunctionSummary(GVFlags Flags, unsigned NumInsts, FFlags FunFlags,
                   SmallVectorImpl<ValueInfo> &&Refs,
@@ -1178,6 +1180,12 @@ public:
 
   void setMeasurementRoots(std::vector<GlobalValue::GUID> Accumulators) {
     MeasurementRoots = std::move(Accumulators);
+  }
+
+  ArrayRef<uint64_t> measurementGraph() const { return MeasurementGraph; }
+
+  void setMeasurementGraph(std::vector<uint64_t> Words) {
+    MeasurementGraph = std::move(Words);
   }
 
   /// Add a type test to the summary. This is used by WholeProgramDevirt if we

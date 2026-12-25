@@ -351,6 +351,8 @@ enum GlobalValueSummarySymtabCodes {
   FS_SIGNATURE_TYPES = 34,
   // [n x accumulator guid]
   FS_MEASUREMENT_ROOTS = 35,
+  // [n x word], encoded by MeasurementGraph
+  FS_MEASUREMENT_GRAPH = 36,
 };
 
 enum MetadataCodes {

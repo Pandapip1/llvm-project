@@ -25,6 +25,7 @@
 #include "llvm/Analysis/ConstantFolding.h"
 #include "llvm/Analysis/IndirectCallPromotionAnalysis.h"
 #include "llvm/Analysis/LoopInfo.h"
+#include "llvm/Analysis/MeasurementGraph.h"
 #include "llvm/Analysis/MemoryProfileInfo.h"
 #include "llvm/Analysis/ProfileSummaryInfo.h"
 #include "llvm/Analysis/StackSafetyAnalysis.h"
@@ -772,6 +773,11 @@ static void computeFunctionSummary(
       GUIDs.push_back(GlobalValue::getGUIDAssumingExternalLinkage(Accumulator));
     FuncSummary->setMeasurementRoots(std::move(GUIDs));
   }
+  if (Expected<std::optional<MeasurementGraph>> Graph = buildMeasurementGraph(F);
+      !Graph)
+    F.getContext().emitError(toString(Graph.takeError()));
+  else if (*Graph)
+    FuncSummary->setMeasurementGraph((*Graph)->encode());
   if (NonRenamableLocal)
     CantBePromoted.insert(F.getGUID());
   Index.addGlobalValueSummary(F, std::move(FuncSummary));

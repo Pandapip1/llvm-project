@@ -831,6 +831,7 @@ lltok::Kind LLLexer::LexIdentifier() {
   KEYWORD(signature);
   KEYWORD(indirectCalls);
   KEYWORD(measurementRoots);
+  KEYWORD(measurementGraph);
   KEYWORD(funcFlags);
   KEYWORD(readNone);
   KEYWORD(readOnly);

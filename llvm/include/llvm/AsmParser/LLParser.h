@@ -437,7 +437,7 @@ namespace llvm {
     bool parseOptionalTypeIdInfo(FunctionSummary::TypeIdInfo &TypeIdInfo);
     bool parseOptionalSignatureTypes(
         std::optional<FunctionSummary::SignatureTypes> &Signature);
-    bool parseMeasurementRoots(std::vector<GlobalValue::GUID> &Accumulators);
+    bool parseMeasurementWords(lltok::Kind Kind, std::vector<uint64_t> &Words);
     bool parseTypeTests(std::vector<GlobalValue::GUID> &TypeTests);
     bool parseVFuncIdList(lltok::Kind Kind,
                           std::vector<FunctionSummary::VFuncId> &VFuncIdList);

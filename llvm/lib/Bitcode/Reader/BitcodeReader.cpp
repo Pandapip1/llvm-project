@@ -7877,6 +7877,7 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
   std::vector<FunctionSummary::ParamAccess> PendingParamAccesses;
   std::optional<FunctionSummary::SignatureTypes> PendingSignatureTypes;
   std::vector<GlobalValue::GUID> PendingMeasurementRoots;
+  std::vector<uint64_t> PendingMeasurementGraph;
 
   std::vector<CallsiteInfo> PendingCallsites;
   std::vector<AllocInfo> PendingAllocs;
@@ -8016,6 +8017,7 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
       if (PendingSignatureTypes)
         FS->setSignatureTypes(*std::exchange(PendingSignatureTypes, {}));
       FS->setMeasurementRoots(std::exchange(PendingMeasurementRoots, {}));
+      FS->setMeasurementGraph(std::exchange(PendingMeasurementGraph, {}));
       FS->setModulePath(getThisModule()->first());
       FS->setOriginalName(GUID);
       // Set CurrentPrevailingFS only if prevailing, so subsequent MemProf
@@ -8170,6 +8172,7 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
       if (PendingSignatureTypes)
         FS->setSignatureTypes(*std::exchange(PendingSignatureTypes, {}));
       FS->setMeasurementRoots(std::exchange(PendingMeasurementRoots, {}));
+      FS->setMeasurementGraph(std::exchange(PendingMeasurementGraph, {}));
       LastSeenSummary = FS.get();
       if (MemProfAfterFunctionSummary)
         CurrentPrevailingFS = FS.get();
@@ -8337,6 +8340,11 @@ Error ModuleSummaryIndexBitcodeReader::parseEntireSummary(unsigned ID) {
 
     case bitc::FS_MEASUREMENT_ROOTS: {
       PendingMeasurementRoots.assign(Record.begin(), Record.end());
+      break;
+    }
+
+    case bitc::FS_MEASUREMENT_GRAPH: {
+      PendingMeasurementGraph.assign(Record.begin(), Record.end());
       break;
     }
 
