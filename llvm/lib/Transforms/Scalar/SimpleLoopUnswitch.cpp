@@ -1390,6 +1390,7 @@ static BasicBlock *buildClonedLoopBlocks(
       if (auto *II = dyn_cast<AssumeInst>(&I))
         AC.registerAssumption(II);
     }
+  Instruction::cloneMeasurementLoops(NewBlocks);
 
   // Update any PHI nodes in the cloned successors of the skipped blocks to not
   // have spurious incoming values.
