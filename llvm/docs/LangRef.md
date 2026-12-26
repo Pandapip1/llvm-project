@@ -9134,9 +9134,16 @@ first operand is an `i8` opcode:
 - `distinct !{i8 4}`: offset, the number of the loop's source iterations
   that run before the physical loop or loop copy whose indices add it. An
   offset is never bound to a loop.
+- `!{i8 5, <count>}`: every value from 0 to `count - 1`, the lanes of a
+  vector instruction that runs `count` source iterations at once.
+- `!{i8 6}`: vscale, the runtime multiple of a scalable vector's lane count.
 
-Unrolling, peeling, remainder loops and loop cloning rewrite the indices so
-that every physical copy keeps the source iteration of each instruction.
+Unrolling, peeling, remainder loops, loop cloning and vectorization rewrite
+the indices so that every physical copy keeps the source iteration of each
+instruction. A vectorized loop with vector width `W` and interleave factor
+`UF` gets its own ordinal `o`; part `u` of a widened instruction has index
+`o * W * UF + u * W + lanes(W)`. Instructions merged by vectorizers carry the
+union of the merged instructions' records.
 
 When common subexpression elimination replaces several computations
 with one, the surviving instruction carries the union of their records.

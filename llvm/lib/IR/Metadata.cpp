@@ -1835,26 +1835,34 @@ void Instruction::cloneMeasurementLoops(ArrayRef<BasicBlock *> Blocks,
 
 static void rewriteMeasurementPoints(Instruction &I,
                                      function_ref<MDTuple *(MDTuple *)> Rewrite) {
-  using namespace measurement;
-  LLVMContext &C = I.getContext();
   for (unsigned Kind :
-       {LLVMContext::MD_measurement, LLVMContext::MD_measurement_callsite}) {
-    MDNode *List = I.getMetadata(Kind);
-    if (!List)
-      continue;
-    SmallVector<Metadata *, 4> Records;
-    for (Metadata *Value : List->operands()) {
-      auto *Record = cast<MDTuple>(Value);
-      auto *Set = cast<MDTuple>(Record->operands().back());
-      SmallSetVector<Metadata *, 4> Points;
-      for (Metadata *Point : Set->operands())
-        Points.insert(mapTuples(cast<MDTuple>(Point), Rewrite));
-      SmallVector<Metadata *, 4> Fields(Record->operands().drop_back());
-      Fields.push_back(MDTuple::get(C, Points.getArrayRef()));
-      Records.push_back(MDTuple::get(C, Fields));
+       {LLVMContext::MD_measurement, LLVMContext::MD_measurement_callsite})
+    if (MDNode *List = I.getMetadata(Kind))
+      I.setMetadata(Kind, measurement::rewritePoints(List, Rewrite));
+}
+
+MDNode *measurement::unionRecords(MDNode *A, MDNode *B) {
+  if (!A || A == B)
+    return B;
+  if (!B)
+    return A;
+  SmallMapVector<MDTuple *, SmallSetVector<Metadata *, 4>, 4> Origins;
+  for (MDNode *List : {A, B})
+    for (Metadata *Op : List->operands()) {
+      auto *Record = cast<MDTuple>(Op);
+      auto &Points = Origins[origin(Record)];
+      for (Metadata *Point :
+           cast<MDTuple>(Record->operands().back())->operands())
+        Points.insert(canonicalTuple(cast<MDTuple>(Point)));
     }
-    I.setMetadata(Kind, MDTuple::get(C, Records));
+  LLVMContext &C = A->getContext();
+  SmallVector<Metadata *, 4> Records;
+  for (const auto &[Origin, Points] : Origins) {
+    SmallVector<Metadata *, 4> Fields(Origin->operands());
+    Fields.push_back(MDTuple::get(C, Points.getArrayRef()));
+    Records.push_back(MDTuple::get(C, Fields));
   }
+  return MDTuple::get(C, Records);
 }
 
 void Instruction::unrollMeasurement(ArrayRef<Metadata *> Ordinals,

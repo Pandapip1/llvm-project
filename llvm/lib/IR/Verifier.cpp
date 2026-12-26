@@ -5710,6 +5710,19 @@ static bool isMeasurementOrdinal(const Metadata *MD) {
       if (!measurement::isOffset(Expr))
         return false;
       break;
+    case static_cast<uint8_t>(measurement::Op::VScale):
+      if (Expr->getNumOperands() != 1)
+        return false;
+      break;
+    case static_cast<uint8_t>(measurement::Op::Lanes): {
+      if (Expr->getNumOperands() != 2)
+        return false;
+      auto *Count = dyn_cast_if_present<MDTuple>(Expr->getOperand(1));
+      if (!Count)
+        return false;
+      Work.emplace_back(Count, false);
+      break;
+    }
     case static_cast<uint8_t>(measurement::Op::Natural): {
       if (Expr->getNumOperands() != 2)
         return false;
