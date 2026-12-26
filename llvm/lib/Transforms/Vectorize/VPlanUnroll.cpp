@@ -25,9 +25,92 @@
 #include "llvm/Analysis/IVDescriptors.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Intrinsics.h"
+#include "llvm/IR/MeasurementMetadata.h"
 
 using namespace llvm;
 using namespace llvm::VPlanPatternMatch;
+
+using MeasurementLanes = VPlanTransforms::MeasurementLanes;
+
+MDTuple *MeasurementLanes::width(LLVMContext &C, unsigned Multiple) const {
+  MDTuple *Count = measurement::natural(C, VF.getKnownMinValue() * Multiple);
+  if (!VF.isScalable())
+    return Count;
+  return measurement::expression(C, measurement::Op::Multiply,
+                                 {measurement::vscale(C), Count});
+}
+
+static void
+rewriteRecipeMeasurement(VPRecipeBase &R,
+                         function_ref<MDTuple *(MDTuple *)> Rewrite) {
+  auto *MD = dyn_cast<VPIRMetadata>(&R);
+  if (!MD)
+    return;
+  for (unsigned Kind :
+       {LLVMContext::MD_measurement, LLVMContext::MD_measurement_callsite})
+    if (MDNode *List = MD->getMetadata(Kind))
+      MD->setMetadata(Kind, measurement::rewritePoints(List, Rewrite));
+}
+
+static void substituteMeasurement(VPRecipeBase &R, const Metadata *From,
+                                  MDTuple *To) {
+  rewriteRecipeMeasurement(R, [&](MDTuple *T) {
+    return T == From ? To : measurement::simplify(T);
+  });
+}
+
+static void forEachRecipe(VPlan &Plan, function_ref<void(VPRecipeBase &)> Fn) {
+  for (VPBasicBlock *VPBB : VPBlockUtils::blocksOnly<VPBasicBlock>(
+           vp_depth_first_deep(Plan.getEntry())))
+    for (VPRecipeBase &R : *VPBB)
+      Fn(R);
+}
+
+void VPlanTransforms::prepareMeasurementLanes(VPlan &Plan,
+                                              const MeasurementLanes &Lanes) {
+  if (!Lanes.Part)
+    return;
+  using namespace measurement;
+  LLVMContext &C = Lanes.Part->getContext();
+  SmallVector<MDTuple *, 2> Indices;
+  for (Metadata *VectorOrdinal : Lanes.VectorOrdinals) {
+    MDTuple *Base = expression(
+        C, Op::Multiply, {cast<MDTuple>(VectorOrdinal), Lanes.width(C, Lanes.UF)});
+    MDTuple *Index =
+        expression(C, Op::Add,
+                   {Base, expression(C, Op::Add, {Lanes.Part, Lanes.Lane})});
+    if (Lanes.Offset)
+      Index = expression(C, Op::Add, {Lanes.Offset, Index});
+    Indices.push_back(Index);
+  }
+  forEachRecipe(Plan, [&](VPRecipeBase &R) {
+    rewriteRecipeMeasurement(R, [&](MDTuple *T) {
+      auto It = find(Lanes.Ordinals, T);
+      return It == Lanes.Ordinals.end() ? T
+                                        : Indices[It - Lanes.Ordinals.begin()];
+    });
+  });
+}
+
+void VPlanTransforms::finishMeasurementLanes(VPlan &Plan,
+                                             const MeasurementLanes &Lanes) {
+  if (!Lanes.Part)
+    return;
+  LLVMContext &C = Lanes.Part->getContext();
+  MDTuple *FirstPart = measurement::natural(C, 0);
+  MDTuple *AllLanes = measurement::lanes(C, Lanes.width(C, 1));
+  forEachRecipe(Plan, [&](VPRecipeBase &R) {
+    substituteMeasurement(R, Lanes.Part, FirstPart);
+    substituteMeasurement(R, Lanes.Lane, AllLanes);
+  });
+}
+
+static void setMeasurementLane(VPRecipeBase &R, const MeasurementLanes &Lanes,
+                               unsigned Lane) {
+  if (Lanes.Lane)
+    substituteMeasurement(
+        R, Lanes.Lane, measurement::natural(Lanes.Lane->getContext(), Lane));
+}
 
 namespace {
 
@@ -40,6 +123,7 @@ class UnrollState {
   VPlan &Plan;
   /// Unroll factor to unroll by.
   const unsigned UF;
+  const MeasurementLanes &Lanes;
 
   /// Unrolling may create recipes that should not be unrolled themselves.
   /// Those are tracked in ToSkip.
@@ -73,7 +157,8 @@ class UnrollState {
   }
 
 public:
-  UnrollState(VPlan &Plan, unsigned UF) : Plan(Plan), UF(UF) {}
+  UnrollState(VPlan &Plan, unsigned UF, const MeasurementLanes &Lanes)
+      : Plan(Plan), UF(UF), Lanes(Lanes) {}
 
   void unrollBlock(VPBlockBase *VPB);
 
@@ -90,6 +175,9 @@ public:
   /// corresponding VPValue defined by \p CopyR.
   void addRecipeForPart(VPRecipeBase *OrigR, VPRecipeBase *CopyR,
                         unsigned Part) {
+    if (Lanes.Part)
+      substituteMeasurement(*CopyR, Lanes.Part,
+                            Lanes.width(Lanes.Part->getContext(), Part));
     for (const auto &[Idx, VPV] : enumerate(OrigR->definedValues())) {
       const auto &[V, _] = VPV2Parts.try_emplace(VPV);
       assert(V->second.size() == Part - 1 && "earlier parts not set");
@@ -99,6 +187,12 @@ public:
 
   /// Given a uniform recipe \p R, add it for all parts.
   void addUniformForAllParts(VPSingleDefRecipe *R) {
+    if (Lanes.Part) {
+      LLVMContext &C = Lanes.Part->getContext();
+      substituteMeasurement(*R, Lanes.Part, measurement::natural(C, 0));
+      substituteMeasurement(*R, Lanes.Lane,
+                            measurement::lanes(C, Lanes.width(C, UF)));
+    }
     const auto &[V, Inserted] = VPV2Parts.try_emplace(R);
     assert(Inserted && "uniform value already added");
     for (unsigned Part = 0; Part != UF; ++Part)
@@ -488,7 +582,8 @@ void UnrollState::unrollBlock(VPBlockBase *VPB) {
   }
 }
 
-void VPlanTransforms::unrollByUF(VPlan &Plan, unsigned UF) {
+void VPlanTransforms::unrollByUF(VPlan &Plan, unsigned UF,
+                                 const MeasurementLanes &Lanes) {
   assert(UF > 0 && "Unroll factor must be positive");
   Plan.setUF(UF);
   llvm::scope_exit Cleanup([&Plan, UF]() {
@@ -513,7 +608,7 @@ void VPlanTransforms::unrollByUF(VPlan &Plan, unsigned UF) {
     return;
   }
 
-  UnrollState Unroller(Plan, UF);
+  UnrollState Unroller(Plan, UF, Lanes);
 
   // Iterate over all blocks in the plan starting from Entry, and unroll
   // recipes inside them. This includes the vector preheader and middle blocks,
@@ -588,7 +683,8 @@ static void addLaneToStartIndex(VPScalarIVStepsRecipe *Steps, unsigned Lane,
 static VPValue *
 cloneForLane(VPlan &Plan, VPBuilder &Builder, Type *IdxTy,
              VPSingleDefRecipe *DefR, VPLane Lane,
-             const DenseMap<VPValue *, SmallVector<VPValue *>> &Def2LaneDefs) {
+             const DenseMap<VPValue *, SmallVector<VPValue *>> &Def2LaneDefs,
+             const MeasurementLanes &Lanes) {
   assert((isa<VPInstruction, VPReplicateRecipe, VPScalarIVStepsRecipe>(DefR)) &&
          "DefR must be a VPReplicateRecipe, VPInstruction or "
          "VPScalarIVStepsRecipe");
@@ -659,6 +755,7 @@ cloneForLane(VPlan &Plan, VPBuilder &Builder, Type *IdxTy,
         addLaneToStartIndex(Steps, KnownLane, Plan, DefR);
     }
   }
+  setMeasurementLane(*New, Lanes, Lane.getKnownLane());
   New->insertBefore(DefR);
   return New;
 }
@@ -781,8 +878,18 @@ static void processLaneForReplicateRegion(VPlan &Plan, Type *IdxTy,
 /// Dissolve a single replicate region by replicating its blocks for each lane
 /// of \p VF. The region is disconnected, its blocks are reparented, cloned for
 /// each lane, and reconnected in sequence.
+static void setMeasurementLaneInBlocks(VPBlockBase *Entry,
+                                       const MeasurementLanes &Lanes,
+                                       unsigned Lane) {
+  for (VPBasicBlock *VPBB :
+       VPBlockUtils::blocksOnly<VPBasicBlock>(vp_depth_first_shallow(Entry)))
+    for (VPRecipeBase &R : *VPBB)
+      setMeasurementLane(R, Lanes, Lane);
+}
+
 static void dissolveReplicateRegion(VPRegionBlock *Region, ElementCount VF,
-                                    VPlan &Plan, Type *IdxTy) {
+                                    VPlan &Plan, Type *IdxTy,
+                                    const MeasurementLanes &Lanes) {
   auto *FirstLaneEntry = cast<VPBasicBlock>(Region->getEntry());
   auto *FirstLaneExiting = cast<VPBasicBlock>(Region->getExiting());
 
@@ -804,6 +911,7 @@ static void dissolveReplicateRegion(VPRegionBlock *Region, ElementCount VF,
   // For scalar VF, just wire the blocks and return; no cloning or packing
   // needed.
   if (VF.isScalar()) {
+    setMeasurementLaneInBlocks(FirstLaneEntry, Lanes, 0);
     VPBlockUtils::connectBlocks(Predecessor, FirstLaneEntry);
     VPBlockUtils::connectBlocks(FirstLaneExiting, Successor);
     return;
@@ -847,6 +955,7 @@ static void dissolveReplicateRegion(VPRegionBlock *Region, ElementCount VF,
     processLaneForReplicateRegion(Plan, IdxTy, Lane,
                                   cast<VPBasicBlock>(FirstLaneEntry),
                                   cast<VPBasicBlock>(CurrentLaneEntry));
+    setMeasurementLaneInBlocks(CurrentLaneEntry, Lanes, Lane);
     VPBlockUtils::connectBlocks(CurrentLaneExiting, NextLaneEntry);
     NextLaneEntry = CurrentLaneEntry;
   }
@@ -855,6 +964,7 @@ static void dissolveReplicateRegion(VPRegionBlock *Region, ElementCount VF,
   // NextLaneEntry which is the second lane region entry. The latter is
   // done last so that earlier clonings from FirstLaneEntry stop at
   // FirstLaneExiting.
+  setMeasurementLaneInBlocks(FirstLaneEntry, Lanes, 0);
   VPBlockUtils::connectBlocks(Predecessor, FirstLaneEntry);
   VPBlockUtils::connectBlocks(FirstLaneExiting, NextLaneEntry);
 
@@ -887,7 +997,8 @@ static void dissolveReplicateRegion(VPRegionBlock *Region, ElementCount VF,
 /// Collect and dissolve all replicate regions in the vector loop, replicating
 /// their blocks and recipes for each lane of \p VF.
 static void replicateReplicateRegionsByVF(VPlan &Plan, ElementCount VF,
-                                          Type *IdxTy) {
+                                          Type *IdxTy,
+                                          const MeasurementLanes &Lanes) {
   // Collect all replicate regions before modifying the CFG.
   SmallVector<VPRegionBlock *> ReplicateRegions;
   for (VPRegionBlock *Region : VPBlockUtils::blocksOnly<VPRegionBlock>(
@@ -903,19 +1014,20 @@ static void replicateReplicateRegionsByVF(VPlan &Plan, ElementCount VF,
   // Traversing regions in reverse ensures that the successor of every region
   // being processed is a basic-block, rather than another region.
   for (VPRegionBlock *Region : reverse(ReplicateRegions))
-    dissolveReplicateRegion(Region, VF, Plan, IdxTy);
+    dissolveReplicateRegion(Region, VF, Plan, IdxTy, Lanes);
 
   VPlanTransforms::mergeBlocksIntoPredecessors(Plan);
 }
 
-void VPlanTransforms::replicateByVF(VPlan &Plan, ElementCount VF) {
+void VPlanTransforms::replicateByVF(VPlan &Plan, ElementCount VF,
+                                    const MeasurementLanes &Lanes) {
   Type *IdxTy = IntegerType::get(
       Plan.getScalarHeader()->getIRBasicBlock()->getContext(), 32);
 
   if (Plan.hasScalarVFOnly()) {
     // When Plan is only unrolled by UF, replicating by VF amounts to dissolving
     // replicate regions.
-    replicateReplicateRegionsByVF(Plan, VF, IdxTy);
+    replicateReplicateRegionsByVF(Plan, VF, IdxTy, Lanes);
     return;
   }
 
@@ -949,7 +1061,8 @@ void VPlanTransforms::replicateByVF(VPlan &Plan, ElementCount VF) {
       if (DefR->user_empty()) {
         // Create single-scalar version of DefR for all lanes.
         for (unsigned I = 0; I != VF.getKnownMinValue(); ++I)
-          cloneForLane(Plan, Builder, IdxTy, DefR, VPLane(I), Def2LaneDefs);
+          cloneForLane(Plan, Builder, IdxTy, DefR, VPLane(I), Def2LaneDefs,
+                       Lanes);
         DefR->eraseFromParent();
         continue;
       }
@@ -957,7 +1070,8 @@ void VPlanTransforms::replicateByVF(VPlan &Plan, ElementCount VF) {
       SmallVector<VPValue *> LaneDefs;
       for (unsigned I = 0; I != VF.getKnownMinValue(); ++I)
         LaneDefs.push_back(
-            cloneForLane(Plan, Builder, IdxTy, DefR, VPLane(I), Def2LaneDefs));
+            cloneForLane(Plan, Builder, IdxTy, DefR, VPLane(I), Def2LaneDefs,
+                       Lanes));
 
       Def2LaneDefs[DefR] = LaneDefs;
       /// Users that only demand the first lane can use the definition for lane
@@ -989,5 +1103,5 @@ void VPlanTransforms::replicateByVF(VPlan &Plan, ElementCount VF) {
   for (auto *R : reverse(ToRemove))
     R->eraseFromParent();
 
-  replicateReplicateRegionsByVF(Plan, VF, IdxTy);
+  replicateReplicateRegionsByVF(Plan, VF, IdxTy, Lanes);
 }

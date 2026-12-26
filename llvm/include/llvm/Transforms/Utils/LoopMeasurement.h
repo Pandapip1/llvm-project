@@ -50,6 +50,8 @@ public:
         I.rebaseMeasurement(Ordinals.getArrayRef(), Indices, Offset);
   }
 
+  ArrayRef<Metadata *> ordinals() const { return Ordinals.getArrayRef(); }
+
   SmallVector<Metadata *, 4> bind(Loop &NewLoop) const {
     SmallVector<Metadata *, 4> Fresh;
     if (Ordinals.empty())
@@ -57,18 +59,29 @@ public:
     LLVMContext &C = NewLoop.getHeader()->getContext();
     for (size_t I = 0; I != Ordinals.size(); ++I)
       Fresh.push_back(Instruction::createMeasurementOrdinal(C));
+    bindTo(NewLoop, Fresh);
+    return Fresh;
+  }
+
+  void bindTo(Loop &L, ArrayRef<Metadata *> Fresh) const {
+    if (Ordinals.empty())
+      return;
+    LLVMContext &C = L.getHeader()->getContext();
     SmallVector<Metadata *, 4> Fields{nullptr};
-    if (MDNode *LoopID = NewLoop.getLoopID())
-      for (const MDOperand &Op : drop_begin(LoopID->operands()))
-        Fields.push_back(Op.get());
+    if (MDNode *LoopID = L.getLoopID())
+      for (const MDOperand &Op : drop_begin(LoopID->operands())) {
+        auto *Option = dyn_cast_if_present<MDTuple>(Op.get());
+        if (!Option || Option->getNumOperands() != 3 ||
+            !Option->getOperand(0).equalsStr("llvm.loop.measurement"))
+          Fields.push_back(Op.get());
+      }
     for (MDTuple *Option : Options)
       Fields.push_back(MDTuple::get(
           C, {Option->getOperand(0), Option->getOperand(1),
               Fresh[find(Ordinals, Option->getOperand(2)) - Ordinals.begin()]}));
     MDNode *LoopID = MDNode::getDistinct(C, Fields);
     LoopID->replaceOperandWith(0, LoopID);
-    NewLoop.setLoopID(LoopID);
-    return Fresh;
+    L.setLoopID(LoopID);
   }
 };
 

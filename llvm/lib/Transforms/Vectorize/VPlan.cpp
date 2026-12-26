@@ -45,6 +45,8 @@
 #include "llvm/Support/GraphWriter.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
+#include "llvm/Transforms/Utils/LoopMeasurement.h"
+#include "llvm/Transforms/Utils/LoopUtils.h"
 #include "llvm/Transforms/Utils/LoopVersioning.h"
 #include "llvm/Transforms/Vectorize/LoopVectorizationLegality.h"
 #include <cassert>
@@ -1741,7 +1743,8 @@ void LoopVectorizationPlanner::updateLoopMetadataAndProfileInfo(
     bool VectorizingEpilogue, MDNode *OrigLoopID,
     std::optional<unsigned> OrigAverageTripCount,
     unsigned OrigLoopInvocationWeight, unsigned EstimatedVFxUF,
-    bool DisableRuntimeUnroll) {
+    bool DisableRuntimeUnroll, const LoopMeasurement &Measurement,
+    ArrayRef<Metadata *> VectorOrdinals) {
   // Update the metadata of the scalar loop. Skip the update when vectorizing
   // the epilogue loop to ensure it is updated only once. Also skip the update
   // when the scalar loop became unreachable.
@@ -1751,7 +1754,7 @@ void LoopVectorizationPlanner::updateLoopMetadataAndProfileInfo(
         makeFollowupLoopID(OrigLoopID, {LLVMLoopVectorizeFollowupAll,
                                         LLVMLoopVectorizeFollowupEpilogue});
     if (RemainderLoopID) {
-      OrigLoop->setLoopID(*RemainderLoopID);
+      setFollowupLoopID(*OrigLoop, *RemainderLoopID);
     } else {
       if (DisableRuntimeUnroll)
         addRuntimeUnrollDisableMetaData(OrigLoop);
@@ -1761,6 +1764,10 @@ void LoopVectorizationPlanner::updateLoopMetadataAndProfileInfo(
       Hints.setAlreadyVectorized();
     }
   }
+  if (ScalarPH && !VectorizingEpilogue && !Measurement.empty())
+    Measurement.rebase(
+        OrigLoop->getBlocks(), {},
+        Instruction::createMeasurementOffset(OrigLoop->getHeader()->getContext()));
   // Tag the scalar remainder so downstream passes (e.g. the unroller and
   // WarnMissedTransforms) can produce more informative remarks.  Only emit
   // when remarks are enabled.
@@ -1773,7 +1780,7 @@ void LoopVectorizationPlanner::updateLoopMetadataAndProfileInfo(
   if (std::optional<MDNode *> VectorizedLoopID = makeFollowupLoopID(
           OrigLoopID, {LLVMLoopVectorizeFollowupAll,
                        LLVMLoopVectorizeFollowupVectorized})) {
-    VectorLoop->setLoopID(*VectorizedLoopID);
+    setFollowupLoopID(*VectorLoop, *VectorizedLoopID);
   } else {
     // Keep all loop hints from the original loop on the vector loop (we'll
     // replace the vectorizer-specific hints below).
@@ -1786,6 +1793,7 @@ void LoopVectorizationPlanner::updateLoopMetadataAndProfileInfo(
       Hints.setAlreadyVectorized();
     }
   }
+  Measurement.bindTo(*VectorLoop, VectorOrdinals);
   // Tag the vector loop body so downstream passes can identify it.  Only
   // emit when remarks are enabled.
   if (ORE->enabled())

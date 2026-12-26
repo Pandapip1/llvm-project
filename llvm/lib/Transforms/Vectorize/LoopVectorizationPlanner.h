@@ -35,6 +35,8 @@ class GeneratedRTChecks;
 
 namespace llvm {
 
+class LoopMeasurement;
+
 class LoopInfo;
 class DominatorTree;
 class LoopVectorizationLegality;
@@ -990,7 +992,8 @@ public:
       bool VectorizingEpilogue, MDNode *OrigLoopID,
       std::optional<unsigned> OrigAverageTripCount,
       unsigned OrigLoopInvocationWeight, unsigned EstimatedVFxUF,
-      bool DisableRuntimeUnroll);
+      bool DisableRuntimeUnroll, const LoopMeasurement &Measurement,
+      ArrayRef<Metadata *> VectorOrdinals);
 
 private:
   /// Build an initial VPlan, with HCFG wrapping the original scalar loop and

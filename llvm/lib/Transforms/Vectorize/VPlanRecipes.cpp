@@ -28,6 +28,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/MeasurementMetadata.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/Type.h"
 #include "llvm/IR/Value.h"
@@ -2095,8 +2096,17 @@ void VPIRMetadata::applyMetadata(Instruction &I) const {
 }
 
 void VPIRMetadata::intersect(const VPIRMetadata &Other) {
+  auto IsMeasurement = [](unsigned Kind) {
+    return Kind == LLVMContext::MD_measurement ||
+           Kind == LLVMContext::MD_measurement_callsite;
+  };
   SmallVector<std::pair<unsigned, MDNode *>> MetadataIntersection;
   for (const auto &[KindA, MDA] : Metadata) {
+    if (IsMeasurement(KindA)) {
+      MetadataIntersection.emplace_back(
+          KindA, measurement::unionRecords(MDA, Other.getMetadata(KindA)));
+      continue;
+    }
     for (const auto &[KindB, MDB] : Other.Metadata) {
       if (KindA == KindB && MDA == MDB) {
         MetadataIntersection.emplace_back(KindA, MDA);
@@ -2104,6 +2114,9 @@ void VPIRMetadata::intersect(const VPIRMetadata &Other) {
       }
     }
   }
+  for (const auto &[KindB, MDB] : Other.Metadata)
+    if (IsMeasurement(KindB) && !getMetadata(KindB))
+      MetadataIntersection.emplace_back(KindB, MDB);
   Metadata = std::move(MetadataIntersection);
 }
 
@@ -3147,6 +3160,8 @@ void VPWidenGEPRecipe::execute(VPTransformState &State) {
   auto *GEP =
       State.Builder.CreateGEP(getSourceElementType(), Ops.front(),
                               drop_begin(Ops), "wide.gep", getGEPNoWrapFlags());
+  if (auto *I = dyn_cast<Instruction>(GEP))
+    applyMetadata(*I);
   State.set(this, GEP, vputils::isSingleScalar(this));
 }
 
