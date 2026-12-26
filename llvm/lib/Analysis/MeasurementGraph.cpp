@@ -97,7 +97,8 @@ struct RegionScan {
            uint32_t>
       Keys;
   std::map<std::tuple<uint32_t, uint32_t, uint64_t>, uint32_t> Iterations;
-  DenseMap<const Instruction *, SmallVector<uint32_t, 1>> Identity;
+  DenseMap<const Instruction *, SmallVector<SmallVector<uint32_t, 1>, 1>>
+      Identity;
 };
 
 class Builder {
@@ -191,9 +192,10 @@ public:
       for (RegionScan &S : Scans) {
         SmallVector<uint32_t, 1> Present;
         for (const Instruction &I : BB)
-          for (uint32_t Id : S.Identity.lookup(&I))
-            if (!is_contained(Present, Id))
-              Present.push_back(Id);
+          for (const auto &Group : S.Identity.lookup(&I))
+            for (uint32_t Id : Group)
+              if (!is_contained(Present, Id))
+                Present.push_back(Id);
         Block.Present.push_back(std::move(Present));
       }
       G.Blocks.push_back(std::move(Block));
@@ -227,7 +229,18 @@ private:
     return S.Leaves.try_emplace(MD, S.Leaves.size()).first->second;
   }
 
-  Expected<Affine> affine(RegionScan &S, const MDTuple *Expr) {
+  using Values = SmallVector<Affine, 1>;
+
+  Expected<uint64_t> constant(RegionScan &S, const MDTuple *Expr) {
+    Expected<Values> V = values(S, Expr);
+    if (!V)
+      return V.takeError();
+    if (V->size() != 1 || !V->front().Terms.empty())
+      return graphError(F, "a lane count is not a constant");
+    return V->front().Constant;
+  }
+
+  Expected<Values> values(RegionScan &S, const MDTuple *Expr) {
     using namespace measurement;
     auto *Code = mdconst::dyn_extract<ConstantInt>(Expr->getOperand(ExpressionOp));
     switch (static_cast<Op>(Code->getZExtValue())) {
@@ -235,38 +248,70 @@ private:
     case Op::Offset: {
       Affine A;
       A.Terms[leaf(S, Expr)] = 1;
-      return A;
+      return Values{A};
     }
     case Op::Natural: {
       Affine A;
       A.Constant = mdconst::extract<ConstantInt>(Expr->getOperand(ExpressionLeft))
                        ->getZExtValue();
-      return A;
+      return Values{A};
+    }
+    case Op::VScale: {
+      Attribute Range = F.getFnAttribute(Attribute::VScaleRange);
+      std::optional<unsigned> Max =
+          Range.isValid() ? Range.getVScaleRangeMax() : std::nullopt;
+      if (!Max || *Max != Range.getVScaleRangeMin())
+        return graphError(F, "the vector width depends on vscale, which the "
+                             "function's vscale_range does not pin");
+      Affine A;
+      A.Constant = *Max;
+      return Values{A};
+    }
+    case Op::Lanes: {
+      Expected<uint64_t> Count =
+          constant(S, cast<MDTuple>(Expr->getOperand(ExpressionLeft)));
+      if (!Count)
+        return Count.takeError();
+      Values Lanes;
+      for (uint64_t Lane = 0; Lane != *Count; ++Lane) {
+        Affine A;
+        A.Constant = Lane;
+        Lanes.push_back(A);
+      }
+      return Lanes;
     }
     case Op::Add:
     case Op::Multiply: {
-      Expected<Affine> L =
-          affine(S, cast<MDTuple>(Expr->getOperand(ExpressionLeft)));
+      Expected<Values> L =
+          values(S, cast<MDTuple>(Expr->getOperand(ExpressionLeft)));
       if (!L)
         return L.takeError();
-      Expected<Affine> R =
-          affine(S, cast<MDTuple>(Expr->getOperand(ExpressionRight)));
+      Expected<Values> R =
+          values(S, cast<MDTuple>(Expr->getOperand(ExpressionRight)));
       if (!R)
         return R.takeError();
-      if (static_cast<Op>(Code->getZExtValue()) == Op::Add) {
-        for (auto [Leaf, Coefficient] : R->Terms)
-          L->Terms[Leaf] += Coefficient;
-        L->Constant += R->Constant;
-        return L;
-      }
-      if (!L->Terms.empty() && !R->Terms.empty())
-        return graphError(F, "an iteration index multiplies two ordinals");
-      Affine &Scaled = L->Terms.empty() ? *R : *L;
-      uint64_t Factor = L->Terms.empty() ? L->Constant : R->Constant;
-      for (auto &Term : Scaled.Terms)
-        Term.second *= Factor;
-      Scaled.Constant *= Factor;
-      return std::move(Scaled);
+      bool IsAdd = static_cast<Op>(Code->getZExtValue()) == Op::Add;
+      Values Result;
+      for (const Affine &A : *L)
+        for (const Affine &B : *R) {
+          if (IsAdd) {
+            Affine Sum = A;
+            for (auto [Leaf, Coefficient] : B.Terms)
+              Sum.Terms[Leaf] += Coefficient;
+            Sum.Constant += B.Constant;
+            Result.push_back(std::move(Sum));
+            continue;
+          }
+          if (!A.Terms.empty() && !B.Terms.empty())
+            return graphError(F, "an iteration index multiplies two ordinals");
+          Affine Scaled = A.Terms.empty() ? B : A;
+          uint64_t Factor = A.Terms.empty() ? A.Constant : B.Constant;
+          for (auto &Term : Scaled.Terms)
+            Term.second *= Factor;
+          Scaled.Constant *= Factor;
+          Result.push_back(std::move(Scaled));
+        }
+      return Result;
     }
     }
     return graphError(F, "unknown iteration index opcode");
@@ -329,7 +374,7 @@ private:
     const MDNode *Records = I.getMetadata(LLVMContext::MD_measurement);
     if (!Records)
       return Error::success();
-    SmallVector<uint32_t, 1> Ids;
+    SmallVector<SmallVector<uint32_t, 1>, 1> Groups;
     for (const MDOperand &Op : Records->operands()) {
       const auto *Record = cast<MDTuple>(Op.get());
       if (idOf(Record->getOperand(RecordRegion)) != S.Id)
@@ -341,19 +386,33 @@ private:
           const auto *Axis = cast<MDTuple>(AxisOp.get());
           if (idOf(Axis->getOperand(AxisRegion)) != S.Id)
             continue;
-          Expected<Affine> A =
-              affine(S, cast<MDTuple>(Axis->getOperand(AxisIndex)));
-          if (!A)
-            return A.takeError();
-          uint32_t Id =
-              iteration(S, unitOf(S, *A, I.getParent()), Context, *A);
-          if (!is_contained(Ids, Id))
-            Ids.push_back(Id);
+          Expected<Values> V =
+              values(S, cast<MDTuple>(Axis->getOperand(AxisIndex)));
+          if (!V)
+            return V.takeError();
+          uint32_t Unit = unitOf(S, V->front(), I.getParent());
+          SmallVector<uint32_t, 1> Group;
+          for (const Affine &A : *V) {
+            uint32_t Id = iteration(S, Unit, Context, A);
+            if (!is_contained(Group, Id))
+              Group.push_back(Id);
+          }
+          sortByIndex(S, Group);
+          if (!is_contained(Groups, Group))
+            Groups.push_back(std::move(Group));
         }
     }
-    if (!Ids.empty())
-      S.Identity[&I] = std::move(Ids);
+    if (!Groups.empty())
+      S.Identity[&I] = std::move(Groups);
     return Error::success();
+  }
+
+  static void sortByIndex(const RegionScan &S, SmallVectorImpl<uint32_t> &Ids) {
+    stable_sort(Ids, [&](uint32_t A, uint32_t B) {
+      const auto &IA = S.Region.Iterations[A];
+      const auto &IB = S.Region.Iterations[B];
+      return std::tie(IA.Constant, IA.Key) < std::tie(IB.Constant, IB.Key);
+    });
   }
 
   std::optional<uint32_t> enclosingUnit(RegionScan &S, const BasicBlock *BB) {
@@ -368,11 +427,7 @@ private:
     for (auto [Id, It] : enumerate(S.Region.Iterations))
       if (It.Unit == Unit)
         Ids.push_back(Id);
-    stable_sort(Ids, [&](uint32_t A, uint32_t B) {
-      const auto &IA = S.Region.Iterations[A];
-      const auto &IB = S.Region.Iterations[B];
-      return std::tie(IA.Constant, IA.Key) < std::tie(IB.Constant, IB.Key);
-    });
+    sortByIndex(S, Ids);
     return Ids;
   }
 
@@ -384,12 +439,14 @@ private:
         return unitIterations(S, *Unit);
       return SmallVector<uint32_t, 1>();
     }
-    for (uint32_t Candidate : It->second)
-      if (all_of(It->second, [&](uint32_t Other) {
-            return Other == Candidate ||
-                   MeasurementGraph::isLater(S.Region, Other, Candidate);
+    const auto &Groups = It->second;
+    for (const auto &Candidate : Groups)
+      if (all_of(Groups, [&](const auto &Other) {
+            return &Other == &Candidate ||
+                   MeasurementGraph::isLater(S.Region, Other.front(),
+                                             Candidate.front());
           }))
-        return SmallVector<uint32_t, 1>{Candidate};
+        return Candidate;
     return graphError(F, "an instruction carries iterations of one region "
                          "that have no earliest one");
   }
