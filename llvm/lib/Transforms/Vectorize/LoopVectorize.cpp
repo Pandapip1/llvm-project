@@ -138,6 +138,7 @@
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/InjectTLIMappings.h"
 #include "llvm/Transforms/Utils/Local.h"
+#include "llvm/Transforms/Utils/LoopMeasurement.h"
 #include "llvm/Transforms/Utils/LoopSimplify.h"
 #include "llvm/Transforms/Utils/LoopUtils.h"
 #include "llvm/Transforms/Utils/LoopVersioning.h"
@@ -5916,10 +5917,26 @@ DenseMap<const SCEV *, Value *> LoopVectorizationPlanner::executePlan(
                  CM.ValuesToIgnore);
   // TODO: Move to VPlan transform stage once the transition to the VPlan-based
   // cost model is complete for better cost estimates.
-  RUN_VPLAN_PASS(VPlanTransforms::unrollByUF, BestVPlan, BestUF);
+  LoopMeasurement Measurement(*OrigLoop);
+  VPlanTransforms::MeasurementLanes Lanes;
+  if (!Measurement.empty()) {
+    LLVMContext &C = OrigLoop->getHeader()->getContext();
+    append_range(Lanes.Ordinals, Measurement.ordinals());
+    for (size_t I = 0; I != Lanes.Ordinals.size(); ++I)
+      Lanes.VectorOrdinals.push_back(Instruction::createMeasurementOrdinal(C));
+    if (EpilogueVecKind == EpilogueVectorizationKind::Epilogue)
+      Lanes.Offset = Instruction::createMeasurementOffset(C);
+    Lanes.Part = Instruction::createMeasurementOrdinal(C);
+    Lanes.Lane = Instruction::createMeasurementOrdinal(C);
+    Lanes.VF = BestVF;
+    Lanes.UF = BestUF;
+  }
+  RUN_VPLAN_PASS(VPlanTransforms::prepareMeasurementLanes, BestVPlan, Lanes);
+  RUN_VPLAN_PASS(VPlanTransforms::unrollByUF, BestVPlan, BestUF, Lanes);
   RUN_VPLAN_PASS(VPlanTransforms::materializePacksAndUnpacks, BestVPlan);
   RUN_VPLAN_PASS(VPlanTransforms::materializeBroadcasts, BestVPlan);
-  RUN_VPLAN_PASS(VPlanTransforms::replicateByVF, BestVPlan, BestVF);
+  RUN_VPLAN_PASS(VPlanTransforms::replicateByVF, BestVPlan, BestVF, Lanes);
+  RUN_VPLAN_PASS(VPlanTransforms::finishMeasurementLanes, BestVPlan, Lanes);
   bool HasBranchWeights =
       hasBranchWeightMD(*OrigLoop->getLoopLatch()->getTerminator());
   if (HasBranchWeights) {
@@ -6077,7 +6094,7 @@ DenseMap<const SCEV *, Value *> LoopVectorizationPlanner::executePlan(
       EpilogueVecKind == EpilogueVectorizationKind::Epilogue, LID,
       OrigAverageTripCount, OrigLoopInvocationWeight,
       estimateElementCount(BestVF * BestUF, Config.getVScaleForTuning()),
-      DisableRuntimeUnroll);
+      DisableRuntimeUnroll, Measurement, Lanes.VectorOrdinals);
 
   // 3. Fix the vectorized code: take care of header phi's, live-outs,
   //    predication, updating analyses.

@@ -49,6 +49,23 @@ LLVM_ABI_FOR_TEST extern cl::list<std::string> VPlanPrintAfterPasses;
 LLVM_ABI_FOR_TEST extern cl::opt<bool> VPlanPrintVectorRegionScope;
 #endif
 
+/// The source iterations a vectorized loop's recipes run: each ordinal of
+/// the scalar loop becomes Offset + VectorOrdinal * W * UF + Part + Lane,
+/// where Part and Lane are placeholders that unrolling and replication
+/// replace by u * W and the lane, and finishMeasurementLanes by 0 and
+/// lanes(W).
+struct VPlanMeasurementLanes {
+  SmallVector<Metadata *, 2> Ordinals;
+  SmallVector<Metadata *, 2> VectorOrdinals;
+  MDTuple *Offset = nullptr;
+  MDTuple *Part = nullptr;
+  MDTuple *Lane = nullptr;
+  ElementCount VF = ElementCount::getFixed(1);
+  unsigned UF = 1;
+
+  MDTuple *width(LLVMContext &C, unsigned Multiple) const;
+};
+
 struct VPlanTransforms {
   /// Helper to run a VPlan pass \p Pass on \p VPlan, forwarding extra arguments
   /// to the pass. Performs verification/printing after each VPlan pass if
@@ -256,15 +273,30 @@ struct VPlanTransforms {
   /// Clear NSW/NUW flags from reduction instructions if necessary.
   static void clearReductionWrapFlags(VPlan &Plan);
 
+  using MeasurementLanes = VPlanMeasurementLanes;
+
+  /// Rewrites the measurement records of every recipe of \p Plan to
+  /// \p Lanes' vector iterations.
+  static void prepareMeasurementLanes(VPlan &Plan,
+                                      const MeasurementLanes &Lanes);
+
+  /// Replaces the remaining placeholders of \p Lanes: Part by 0 and Lane by
+  /// lanes(W).
+  static void finishMeasurementLanes(VPlan &Plan,
+                                     const MeasurementLanes &Lanes);
+
   /// Explicitly unroll \p Plan by \p UF.
-  static void unrollByUF(VPlan &Plan, unsigned UF);
+  static void unrollByUF(VPlan &Plan, unsigned UF,
+                         const MeasurementLanes &Lanes = MeasurementLanes());
 
   /// Replace replicating VPReplicateRecipe, VPScalarIVStepsRecipe and
   /// VPInstruction in \p Plan with \p VF single-scalar recipes. Replicate
   /// regions are dissolved by replicating their blocks and their recipes \p VF
   /// times.
   /// TODO: Also dissolve replicate regions with live outs.
-  static void replicateByVF(VPlan &Plan, ElementCount VF);
+  static void
+  replicateByVF(VPlan &Plan, ElementCount VF,
+                const MeasurementLanes &Lanes = MeasurementLanes());
 
   /// Optimize \p Plan based on \p BestVF and \p BestUF. This may restrict the
   /// resulting plan to \p BestVF and \p BestUF.

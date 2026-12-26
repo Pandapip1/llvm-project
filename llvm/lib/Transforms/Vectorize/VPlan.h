@@ -2197,7 +2197,8 @@ protected:
 };
 
 /// A recipe for handling GEP instructions.
-class LLVM_ABI_FOR_TEST VPWidenGEPRecipe : public VPRecipeWithIRFlags {
+class LLVM_ABI_FOR_TEST VPWidenGEPRecipe : public VPRecipeWithIRFlags,
+                                           public VPIRMetadata {
   Type *SourceElementTy;
 
 public:
@@ -2207,21 +2208,20 @@ public:
                    GetElementPtrInst *UV = nullptr)
       : VPRecipeWithIRFlags(VPRecipeBase::VPWidenGEPSC, Operands,
                             Operands[0]->getScalarType(), Flags, DL),
+        VPIRMetadata(UV ? VPIRMetadata(*UV) : VPIRMetadata()),
         SourceElementTy(SourceElementTy) {
-    if (UV) {
+    if (UV)
       setUnderlyingValue(UV);
-      [[maybe_unused]] SmallVector<std::pair<unsigned, MDNode *>> Metadata;
-      getMetadataToPropagate(UV, Metadata);
-      assert(Metadata.empty() && "unexpected metadata on GEP");
-    }
   }
 
   ~VPWidenGEPRecipe() override = default;
 
   VPWidenGEPRecipe *clone() override {
-    return new VPWidenGEPRecipe(
+    auto *Clone = new VPWidenGEPRecipe(
         getSourceElementType(), operands(), *this, getDebugLoc(),
         cast_or_null<GetElementPtrInst>(getUnderlyingValue()));
+    static_cast<VPIRMetadata &>(*Clone) = *this;
+    return Clone;
   }
 
   VP_CLASSOF_IMPL(VPRecipeBase::VPWidenGEPSC)
@@ -4340,7 +4340,8 @@ struct CastInfo<VPIRMetadata, VPRecipeBase *>
     : vpdetail::CastInfoMixinImpl<
           VPIRMetadata, VPInstruction, VPWidenRecipe, VPWidenCastRecipe,
           VPWidenIntrinsicRecipe, VPWidenCallRecipe, VPReplicateRecipe,
-          VPInterleaveBase, VPWidenMemoryRecipe, VPHistogramRecipe> {};
+          VPInterleaveBase, VPWidenMemoryRecipe, VPHistogramRecipe,
+          VPWidenGEPRecipe> {};
 
 template <>
 struct CastInfo<VPIRMetadata, const VPRecipeBase *>
