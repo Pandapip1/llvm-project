@@ -1063,7 +1063,8 @@ void llvm::getMetadataToPropagate(
       LLVMContext::MD_tbaa,         LLVMContext::MD_alias_scope,
       LLVMContext::MD_noalias,      LLVMContext::MD_fpmath,
       LLVMContext::MD_nontemporal,  LLVMContext::MD_invariant_load,
-      LLVMContext::MD_access_group, LLVMContext::MD_mmra};
+      LLVMContext::MD_access_group, LLVMContext::MD_mmra,
+      LLVMContext::MD_measurement,  LLVMContext::MD_measurement_callsite};
 
   // Remove any unsupported metadata kinds from Metadata.
   for (unsigned Idx = 0; Idx != Metadata.size();) {
@@ -1088,6 +1089,13 @@ Instruction *llvm::propagateMetadata(Instruction *Inst, ArrayRef<Value *> VL) {
     // Skip MMRA metadata if the instruction cannot have it.
     if (Kind == LLVMContext::MD_mmra && !canInstructionHaveMMRAs(*Inst))
       continue;
+
+    if (Kind == LLVMContext::MD_measurement ||
+        Kind == LLVMContext::MD_measurement_callsite) {
+      if (Kind == LLVMContext::MD_measurement || isa<CallBase>(Inst))
+        Inst->setMetadata(Kind, MD);
+      continue;
+    }
 
     for (int J = 1, E = VL.size(); MD && J != E; ++J) {
       const Instruction *IJ = cast<Instruction>(VL[J]);
@@ -1122,6 +1130,8 @@ Instruction *llvm::propagateMetadata(Instruction *Inst, ArrayRef<Value *> VL) {
 
     Inst->setMetadata(Kind, MD);
   }
+  for (Value *V : drop_begin(VL))
+    Inst->mergeMeasurement(*cast<Instruction>(V));
 
   return Inst;
 }
